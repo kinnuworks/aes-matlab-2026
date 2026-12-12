@@ -12,9 +12,10 @@ classdef Lilt < audioPlugin
 %   the level error of each take's first second from 6.5 dB to 1.3 dB. Against 216
 %   settings of MATLAB's compressor, on the 15 speakers where some setting levelled as
 %   well as Lilt, Lilt kept more of the syllable rhythm on all 15, by 1.8 dB on average
-%   (95% interval 0.8 to 3.3 dB). On the other 5, no setting levelled as well. Rerun it with liltEvaluate('test').
-%   Our own break tests: runtests('LiltTest') (12 tests, including the compiled VST3
-%   against this class at 44.1, 48 and 96 kHz).
+%   (95% interval 0.8 to 3.3 dB). On the other 5, no setting levelled as well.
+%   Rerun it with liltEvaluate('test').
+%   Our own break tests: runtests('LiltTest') (10 tests, including the compiled VST3
+%   against this class at 44.1, 48 and 96 kHz). validateAudioPlugin passes, MEX included.
 %
 %   Try it in 30 seconds:
 %       liltDemo                 % hear raw / best compressor / Lilt and see why
@@ -30,6 +31,15 @@ classdef Lilt < audioPlugin
 %
 %   Latency: 1 s plus 5 ms, reported to the host with setLatencyInSamples, so the DAW
 %   lines it up. Use it on a voice track or dialogue bus, not for live monitoring.
+%
+%   Methods it builds on
+%       Level: power mean of voiced samples over the window, with an absolute and a
+%       relative gate, as ITU-R BS.1770 gates programme loudness.
+%       Rhythm: the 2-8 Hz modulation of the speech envelope, the band that carries
+%       syllables (Houtgast and Steeneken 1985, JASA; Ding et al. 2017, Neurosci.
+%       Biobehav. Rev.), measured on the envelope divided by its mean.
+%       Baseline: MATLAB's compressor, a feed-forward design of the kind Giannoulis,
+%       Massberg and Reiss analyse (JAES 2012), swept over 216 settings.
 %
 %   For analysis: Lilt.reference(x, fs) runs the same leveller on a whole signal,
 %   Lilt.measure(y, fs, takeStarts) gives the level-error and rhythm numbers above.
