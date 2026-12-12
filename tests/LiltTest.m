@@ -1,0 +1,74 @@
+classdef LiltTest < matlab.unittest.TestCase
+    % Checks that the shipped plugin does what its help text says, and that the
+    % reference function used by the evaluation computes exactly what the plugin does.
+    properties
+        fs = 16000; x
+    end
+    methods (TestClassSetup)
+        function load(tc)
+            root = fileparts(fileparts(mfilename('fullpath')));
+            addpath(fullfile(root,'src'), fullfile(root,'tools'));
+            [s,f] = audioread('Counting-16-44p1-mono-15secs.wav');
+            s = resample(s(:,1), tc.fs, f); s = s(1:4*tc.fs);
+            s(1:2*tc.fs) = s(1:2*tc.fs)*10^(-10/20);          % a 10 dB level jump at 2 s
+            tc.x = [s s];
+        end
+    end
+    methods (Test)
+        function pluginMatchesReference(tc)
+            q = liltDefaults(); q.Target = -36;
+            p = Lilt; setSampleRate(p, tc.fs); p.Ceiling = 0; p.Target = -36; reset(p);
+            y = runPlugin(p, tc.x);
+            [yr,~] = liltCore(tc.x, tc.fs, q);
+            tc.assumeLessThan(max(abs(yr(:))), 1);   % the peak guard must stay idle here
+            G = round(0.005*tc.fs);
+            tc.verifyEqual(y(G+1:end,:), yr(1:end-G,:), 'AbsTol', 1e-9);
+        end
+        function reportsItsLatency(tc)
+            p = Lilt; setSampleRate(p, tc.fs); p.Evenness = 0; reset(p);
+            x = zeros(2*tc.fs,2); x(100,:) = 0.5; x(:,1) = x(:,1) + 1e-3*randn(2*tc.fs,1);
+            y = runPlugin(p, x);
+            [~,i] = max(abs(y(:,2)));
+            tc.verifyEqual(i - 100, tc.fs + round(0.005*tc.fs));   % 1 s lookahead + 5 ms guard
+        end
+        function neverExceedsCeiling(tc)
+            p = Lilt; setSampleRate(p, tc.fs); p.Ceiling = -12; p.Target = -12; reset(p);
+            y = runPlugin(p, tc.x*4);
+            tc.verifyLessThanOrEqual(max(abs(y(:))), 10^(-12/20) + 1e-9);
+        end
+        function whatChangedPlusOutputIsTheInput(tc)
+            p = Lilt; setSampleRate(p, tc.fs); reset(p);
+            y = runPlugin(p, tc.x);
+            q = Lilt; setSampleRate(q, tc.fs); q.Listen = 'What changed'; reset(q);
+            d = runPlugin(q, tc.x);
+            L = tc.fs + round(0.005*tc.fs);
+            tc.verifyEqual(y(L+1:end,:) + d(L+1:end,:), tc.x(1:end-L,:), 'AbsTol', 1e-12);
+        end
+        function evensOutALevelJump(tc)
+            % 12 s of counting; from 6 s on it is 10 dB louder. Compare the voiced level
+            % (10 ms frames within 20 dB of that half's loudest) of 2-6 s and 8-12 s.
+            [s,f] = audioread('Counting-16-44p1-mono-15secs.wav');
+            s = resample(s(:,1), tc.fs, f); s = s(1:13*tc.fs);
+            s(1:6*tc.fs) = s(1:6*tc.fs)*10^(-10/20);
+            y = liltCore([s s], tc.fs, liltDefaults());
+            D = round(tc.fs); y = y(D+1:end,1); s = s(1:end-D);
+            F = round(0.01*tc.fs);
+            inJump  = voicedLevel(s, 8, 12, F, s) - voicedLevel(s, 2, 6, F, s);
+            outJump = voicedLevel(y, 8, 12, F, s) - voicedLevel(y, 2, 6, F, s);
+            tc.assertGreaterThan(inJump, 8);           % the test signal really has the jump
+            tc.verifyLessThan(abs(outJump), 4);
+        end
+    end
+end
+function L = voicedLevel(y, t0, t1, F, ref)
+    fs = 100*F; i = round(t0*fs)+1:round(t1*fs); n = floor(numel(i)/F);
+    pr = mean(reshape(ref(i(1:n*F)).^2, F, n)); py = mean(reshape(y(i(1:n*F)).^2, F, n));
+    v = pr > max(pr)*10^(-20/10);
+    L = 10*log10(mean(py(v)));
+end
+function y = runPlugin(p, x)
+    N = size(x,1); y = zeros(N,2); B = 256;
+    for i = 1:B:N
+        j = min(N, i+B-1); y(i:j,:) = process(p, x(i:j,:));
+    end
+end
