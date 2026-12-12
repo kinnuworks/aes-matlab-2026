@@ -75,7 +75,7 @@ def number(cell, where):
 
 
 def read_columns(path, names):
-    """The values of each named column, row by row (None for a blank cell)."""
+    """The values of each named column, row by row (None for a blank or NaN cell)."""
     try:
         f = open(path, newline="", encoding="utf-8-sig")
     except OSError as e:
@@ -97,7 +97,8 @@ def read_columns(path, names):
     for r, row in enumerate(rows[1:], 2):
         for j, i in enumerate(idx):
             cell = row[i] if i < len(row) else ""
-            cols[j].append(None if not cell.strip() else number(cell, "%s row %d, column %s" % (path, r, names[j])))
+            blank = not cell.strip() or cell.strip().lower() in ("nan", "na", "n/a")
+            cols[j].append(None if blank else number(cell, "%s row %d, column %s" % (path, r, names[j])))
     return cols
 
 
