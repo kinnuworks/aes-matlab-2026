@@ -49,13 +49,14 @@ classdef Lilt < audioPlugin
         Range = 18;                 % dB max boost or cut
         RelGate = 0.01;             % frames 20 dB below the recent loudest voice count as silence
         NoiseMargin = 10;           % power ratio: frames must sit 10 dB above the tracked noise floor
+        MinSNR = 100;               % power ratio: voice only once the recent peak is 20 dB over the noise floor
         CatchUp = 3;                % dB of level error per extra multiple of the in-syllable speed
     end
 
     properties (Access = private)
         D = 48000;  G = 240;
         eBuf; aBuf; xBuf; w = 1; sumE = 0; cnt = 0;
-        e10 = 0; pS = 1e-4; ef = 0; g = 0; gs = 0; quiet = 0; started = false; pkE = 0;
+        e10 = 0; pS = 1e-4; ef = 0; g = 0; gs = 0; quiet = 0; started = false; heard = false; pkE = 0;
         bMin; bi = 1; cur = Inf; bc = 0; nIn = 0;
         zBuf; dBuf; gw = 1; pk = 1;
         aE; aS; aFa; aFr; aG; aPk; pkDecay;
@@ -97,7 +98,7 @@ classdef Lilt < audioPlugin
                     plugin.cur = Inf; plugin.bc = 0;
                 end
                 nf = min(min(plugin.bMin), plugin.cur); if isinf(nf), nf = 0; end
-                act = plugin.e10 > Lilt.Gate && plugin.e10 > Lilt.RelGate*plugin.pkE && plugin.e10 > Lilt.NoiseMargin*nf;
+                act = plugin.e10 > Lilt.Gate && plugin.e10 > Lilt.RelGate*plugin.pkE && plugin.e10 > Lilt.NoiseMargin*nf && plugin.pkE > Lilt.MinSNR*nf;
                 w = plugin.w;
                 if plugin.aBuf(w), plugin.sumE = plugin.sumE - plugin.eBuf(w); plugin.cnt = plugin.cnt - 1; end
                 xo1 = plugin.xBuf(w,1); xo2 = plugin.xBuf(w,2); voicedOut = plugin.aBuf(w);   % the delayed sample: output now
@@ -121,7 +122,8 @@ classdef Lilt < audioPlugin
                 else
                     plugin.quiet = 0;
                 end
-                if plugin.quiet >= minPause, step = fast;
+                plugin.heard = plugin.heard || voicedOut;
+                if plugin.quiet >= minPause || ~plugin.heard, step = fast;
                 else, step = slow*max(1, abs(gt - plugin.g)/Lilt.CatchUp); end
                 plugin.g = plugin.g + max(-step, min(step, gt - plugin.g));
                 plugin.gs = plugin.aG*plugin.gs + (1-plugin.aG)*plugin.g;
@@ -158,7 +160,7 @@ classdef Lilt < audioPlugin
             plugin.zBuf(:) = 0; plugin.dBuf(:) = 0;
             plugin.w = 1; plugin.gw = 1; plugin.sumE = 0; plugin.cnt = 0;
             plugin.e10 = 0; plugin.pS = 1e-4; plugin.ef = 0; plugin.g = 0; plugin.gs = 0;
-            plugin.quiet = 0; plugin.pk = 1; plugin.started = false; plugin.pkE = 0;
+            plugin.quiet = 0; plugin.pk = 1; plugin.started = false; plugin.heard = false; plugin.pkE = 0;
             plugin.bMin(:) = Inf; plugin.bi = 1; plugin.cur = Inf; plugin.bc = 0; plugin.nIn = 0;
             setLatencyInSamples(plugin, plugin.D + plugin.G);
         end
@@ -181,13 +183,48 @@ classdef Lilt < audioPlugin
             p.NoiseMargin = 10;    % dB: frames must sit this far above the noise floor (lowest 10 ms energy in the last 2 s)
             p.CatchUp = 3;         % dB: inside a syllable, gain speed is SlowRate x (level error / CatchUp), at least SlowRate
             p.Range = 18;          % dB maximum boost or cut
+            p.MinSNR = 20;         % dB: nothing counts as voice until the loudest recent sound is this far over the noise floor
         end
 
-        function [y, gDb] = reference(x, fs, p)
+        function m = measure(y, fs, takeStarts)
+            %MEASURE How even and how lively a voice is: m.J, m.T, m.E, m.R (all dB).
+            %   m = Lilt.measure(y, fs, takeStarts) for audio y at fs Hz, with the first
+            %   sample of each take (clip, sentence or mic position) in takeStarts.
+            %   J  jump error: level of each take's first second against the median take
+            %      level, RMS over takes. Lower = the level is right from the first word.
+            %   T  spread (standard deviation) of the whole-take levels. Lower = the takes
+            %      sound equally loud.
+            %   E  spread of the 2 s level over active frames (within 40 dB of the loudest).
+            %   R  power of the 2-8 Hz band of the normalised 10 ms envelope (the syllable
+            %      rhythm). Higher = more of the voice's rise and fall is kept.
+            y = y(:,1); hop = round(0.02*fs);
+            st = 10*log10(movmean(y.^2, round(2*fs)) + 1e-12); st = st(1:hop:end);
+            e = sqrt(movmean(y.^2, round(0.01*fs))); e = e(1:hop:end);
+            act = st > max(st) - 40;
+            m.E = std(st(act));
+            [b, a] = butter(2, [2 8]/(fs/hop/2), 'bandpass');
+            env = e(act)/mean(e(act));
+            m.R = 10*log10(var(filtfilt(b, a, env)));
+            m.J = NaN; m.T = NaN;
+            if nargin > 2 && ~isempty(takeStarts)
+                t = [takeStarts(:); numel(y) + 1];
+                Ls = zeros(numel(takeStarts),1); Lu = Ls;
+                for i = 1:numel(takeStarts)
+                    a0 = t(i); z = t(i+1) - 1;
+                    Ls(i) = 10*log10(mean(y(a0:min(z, a0+fs-1)).^2) + 1e-12);
+                    Lu(i) = 10*log10(mean(y(a0:z).^2) + 1e-12);
+                end
+                m.J = sqrt(mean((Ls - median(Lu)).^2));
+                m.T = std(Lu);
+            end
+        end
+
+        function [y, gDb, tr] = reference(x, fs, p)
             %REFERENCE Whole-signal form of the plugin's leveller, for analysis and evaluation.
             %   [y, gDb] = Lilt.reference(x, fs) levels x (N-by-C) and returns it delayed by
             %   p.Lookahead seconds, with the gain in dB per sample. It computes exactly what
             %   process() does before the peak guard (liltTests checks this).
+            %   tr.target (dB) and tr.pause (true where the gain may move fast) show why.
             if nargin < 3, p = Lilt.defaults(); end
             N = size(x,1); D = max(1,round(p.Lookahead*fs));
             xm = mean(x,2);
@@ -197,14 +234,15 @@ classdef Lilt < audioPlugin
             aG = exp(-1/(0.005*fs));                          % de-click smoothing of the gain
             fast = p.FastRate/fs; slow = p.SlowRate/fs; vd = 10^(-p.ValleyDepth/20); gate = 10^(p.Gate/10);
             eBuf = zeros(D,1); aBuf = false(D,1); xBuf = zeros(D,1); w = 1;
-            sumE = 0; cnt = 0; e10 = 0; pk = 0; pkDecay = 10^(-p.PeakFall/10/fs); rel = 10^(-p.RelGate/10); nm = 10^(p.NoiseMargin/10); B = round(0.25*fs); bMin = inf(8,1); bi = 1; cur = inf; bc = 0; skip = round(0.03*fs); pS = 1e-4; ef = 0; g = 0; gs = 0; quiet = 0; started = false; minPause = round(p.MinPause*fs);
-            gDb = zeros(N,1);
+            sumE = 0; cnt = 0; e10 = 0; pk = 0; pkDecay = 10^(-p.PeakFall/10/fs); rel = 10^(-p.RelGate/10); nm = 10^(p.NoiseMargin/10); snr = 10^(p.MinSNR/10); B = round(0.25*fs); bMin = inf(8,1); bi = 1; cur = inf; bc = 0; skip = round(0.03*fs); pS = 1e-4; ef = 0; g = 0; gs = 0; quiet = 0; started = false; heard = false; minPause = round(p.MinPause*fs);
+            gDb = zeros(N,1); keep = nargout > 2;
+            if keep, tr.target = zeros(N,1); tr.pause = false(N,1); end
             for n = 1:N
                 v = xm(n)^2; e10 = aE*e10 + (1-aE)*v; pk = max(e10, pk*pkDecay);
                 if n > skip, cur = min(cur, e10); end
                 bc = bc + 1; if bc == B, bMin(bi) = cur; bi = mod(bi, 8) + 1; cur = inf; bc = 0; end
                 nf = min(min(bMin), cur); if isinf(nf), nf = 0; end
-                act = e10 > gate && e10 > rel*pk && e10 > nm*nf;
+                act = e10 > gate && e10 > rel*pk && e10 > nm*nf && pk > snr*nf;
                 % slide the lookahead window: drop the oldest sample, add the newest
                 if aBuf(w), sumE = sumE - eBuf(w); cnt = cnt - 1; end
                 xo = xBuf(w); voicedOut = aBuf(w);            % the sample leaving the window = output now
@@ -221,8 +259,10 @@ classdef Lilt < audioPlugin
                 a = abs(xo); if a > ef, ef = aFa*ef + (1-aFa)*a; else, ef = aFr*ef + (1-aFr)*a; end
                 pS = aS*pS + (1-aS)*xo^2;
                 if ~voicedOut || ef < vd*sqrt(pS), quiet = quiet + 1; else, quiet = 0; end
-                if quiet >= minPause, step = fast; else, step = slow*max(1, abs(gt - g)/p.CatchUp); end
+                heard = heard || voicedOut;               % until the first word plays, the gain is free
+                if quiet >= minPause || ~heard, step = fast; else, step = slow*max(1, abs(gt - g)/p.CatchUp); end
                 g = g + max(-step, min(step, gt - g));
+                if keep, tr.target(n) = gt; tr.pause(n) = quiet >= minPause || ~heard; end
                 gs = aG*gs + (1-aG)*g;
                 gDb(n) = gs;
             end

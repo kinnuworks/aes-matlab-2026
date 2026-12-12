@@ -38,17 +38,17 @@ T = table(ids(:), z, z, z, z, z, z, z, z, z, z, z, z, z, 'VariableNames', ...
      'R_bestCompAtJ','marginJ','R_bestCompAtE','marginE','nCompAtJ'});
 for k = 1:n
     x = progs{k};
-    [T.E_in(k), T.R_in(k)] = metrics(x, fs); T.J_in(k) = jumpErr(x, fs, bounds{k});
+    m = Lilt.measure(x, fs, bounds{k}); T.J_in(k) = m.J; T.E_in(k) = m.E; T.R_in(k) = m.R;
     P = zeros(numel(sets), 3);
     for i = 1:numel(sets)
         s = sets{i};
         c = compressor('Ratio', s(1), 'AttackTime', s(2), 'ReleaseTime', s(3), ...
             'Threshold', s(4), 'KneeWidth', 0, 'SampleRate', fs);
         yc = c(x); yc = yc*rms(x)/rms(yc);
-        [P(i,2), P(i,3)] = metrics(yc, fs); P(i,1) = jumpErr(yc, fs, bounds{k});
+        m = Lilt.measure(yc, fs, bounds{k}); P(i,:) = [m.J m.E m.R];
     end
     y = Lilt.reference([x; zeros(D,1)], fs, p); y = y(D+1:end);   % flush the lookahead, undo its delay
-    [T.E_lilt(k), T.R_lilt(k)] = metrics(y, fs); T.J_lilt(k) = jumpErr(y, fs, bounds{k});
+    m = Lilt.measure(y, fs, bounds{k}); T.J_lilt(k) = m.J; T.E_lilt(k) = m.E; T.R_lilt(k) = m.R;
     T.J_compMin(k) = min(P(:,1)); T.E_compMin(k) = min(P(:,2));
     okJ = P(:,1) <= T.J_lilt(k); T.nCompAtJ(k) = nnz(okJ);
     if any(okJ), T.R_bestCompAtJ(k) = max(P(okJ,3)); T.marginJ(k) = T.R_lilt(k) - T.R_bestCompAtJ(k); end
@@ -90,29 +90,4 @@ for k = 1:numel(spk)
     end
     progs{k} = x(1:min(end, 60*fs)); bounds{k} = b(b < 60*fs - fs);
 end
-end
-
-function [E, R] = metrics(x, fs)
-% E: spread of the 2 s short-term level over active frames (within 40 dB of the loudest).
-% R: power of the 2-8 Hz band of the normalised 10 ms envelope over active frames.
-x = x(:,1); hop = round(0.02*fs);
-st = 10*log10(movmean(x.^2, round(2*fs)) + 1e-12); st = st(1:hop:end);
-e = sqrt(movmean(x.^2, round(0.01*fs))); e = e(1:hop:end);
-act = st > max(st) - 40;
-E = std(st(act));
-[b, a] = butter(2, [2 8]/(fs/hop/2), 'bandpass');
-env = e(act)/mean(e(act));
-R = 10*log10(var(filtfilt(b, a, env)));
-end
-
-function J = jumpErr(y, fs, bounds)
-% Level of each take's first second against the programme's median take level.
-y = y(:,1); e = [bounds(:); numel(y) + 1];
-Ls = zeros(numel(bounds),1); Lu = Ls;
-for i = 1:numel(bounds)
-    a = e(i); z = e(i+1) - 1;
-    Ls(i) = 10*log10(mean(y(a:min(z, a+fs-1)).^2) + 1e-12);
-    Lu(i) = 10*log10(mean(y(a:z).^2) + 1e-12);
-end
-J = sqrt(mean((Ls - median(Lu)).^2));
 end

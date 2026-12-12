@@ -1,0 +1,133 @@
+function out = liltDemo(varargin)
+%LILTDEMO Hear and see what Lilt does that no compressor setting can.
+%   liltDemo plays a 36 s reading in which the speaker's level jumps between takes
+%   (as when a guest leans in and away from the mic), three ways:
+%     1. raw,
+%     2. the best of 216 compressor settings that evens the takes as well as Lilt
+%        (the one that keeps the most rhythm),
+%     3. Lilt at its default settings,
+%   and draws the level of each version and the spectrum of its envelope. The
+%   compressor's dip at 2-8 Hz is the syllable rhythm it irons out.
+%
+%   liltDemo('noplay') draws without playing. liltDemo('noplay','demo.png') also saves
+%   the figure. out = liltDemo(...) returns the three signals and their measurements.
+%
+%   The speech is the Rainbow Passage recording that ships with MATLAB.
+%
+%   See also Lilt, liltEvaluate.
+play = ~any(strcmp(varargin, 'noplay'));
+png = varargin(endsWith(varargin, '.png'));
+
+% 1. A reading with take-level jumps
+fs = 48000;
+[s, f0] = audioread('Rainbow-16-8-mono-114secs.wav');
+s = resample(s(1:36*f0), fs, f0);
+gainsDb = [0 -10 6 -6 9 -3];                     % one level per take
+cut = round((0:6)*6*fs) + 1; cut(end) = numel(s) + 1;
+h = round(0.01*fs); e = movmean(s.^2, h); e = e(1:h:end);     % 10 ms energy
+quiet = e < max(e)*10^(-35/10);
+for i = 2:6                                       % cut in the longest pause within 2 s
+    c = round(cut(i)/h); w = max(1, c - 200):min(numel(e), c + 200);
+    q = [false; quiet(w); false]; d = diff(q);
+    st = find(d == 1); en = find(d == -1) - 1;
+    [~, j] = max(en - st);
+    cut(i) = (w(1) - 1 + round((st(j) + en(j))/2))*h;
+end
+x = s;
+for i = 1:6
+    x(cut(i):cut(i+1)-1) = s(cut(i):cut(i+1)-1)*10^(gainsDb(i)/20);
+end
+takes = cut(1:6)';
+onsets = takes;                                   % first word of each take
+f10 = movmean(x.^2, round(0.01*fs));
+for i = 1:6
+    seg = f10(cut(i):cut(i+1)-1);
+    onsets(i) = cut(i) - 1 + find(seg > max(seg)*10^(-30/10), 1);
+end
+
+% 2. Lilt (Lilt.reference computes exactly what the plugin does; liltTests checks it)
+p = Lilt.defaults(); D = round(p.Lookahead*fs);
+yL = Lilt.reference([x; zeros(D,1)], fs, p); yL = yL(D+1:end);
+mIn = Lilt.measure(x, fs, onsets); mL = Lilt.measure(yL, fs, onsets);
+
+% 3. Every compressor setting; keep the one that levels as well as Lilt with the most rhythm
+fprintf('Trying 216 compressor settings ...\n');
+best = []; bestR = -Inf; fallback = []; fallbackJ = Inf;
+for r = [1.5 2 3 4 8 20], for att = [0.001 0.01 0.05], for rel = [0.05 0.1 0.2 0.5 1 2], for thr = [-40 -30]
+    c = compressor('Ratio', r, 'AttackTime', att, 'ReleaseTime', rel, 'Threshold', thr, ...
+        'KneeWidth', 0, 'SampleRate', fs);
+    yc = c(x); yc = yc*rms(yL)/rms(yc);
+    m = Lilt.measure(yc, fs, onsets);
+    if m.J <= mL.J && m.R > bestR, best = struct('y', yc, 'm', m, 'set', [r att rel thr]); bestR = m.R; end
+    if m.J < fallbackJ, fallback = struct('y', yc, 'm', m, 'set', [r att rel thr]); fallbackJ = m.J; end
+end, end, end, end
+if isempty(best)
+    best = fallback;
+    note = 'no setting evens the takes as well as Lilt; this is the most even one';
+else
+    note = 'evens the takes at least as well as Lilt, with the most rhythm kept';
+end
+cs = best.set;
+cname = sprintf('Compressor %g:1, attack %g ms, release %g ms, threshold %d dB', cs(1), cs(2)*1e3, cs(3)*1e3, cs(4));
+
+% Report
+fprintf('\n%-62s first words  take spread  rhythm (2-8 Hz)\n', '');
+fprintf('%-62s %6.1f dB    %6.1f dB    %6.1f dB\n', 'Raw (takes at 0, -10, +6, -6, +9, -3 dB)', mIn.J, mIn.T, mIn.R);
+fprintf('%-62s %6.1f dB    %6.1f dB    %6.1f dB\n', cname, best.m.J, best.m.T, best.m.R);
+fprintf('%-62s %6.1f dB    %6.1f dB    %6.1f dB\n', 'Lilt (defaults)', mL.J, mL.T, mL.R);
+fprintf('The compressor shown %s.\nLilt keeps %.1f dB more syllable rhythm.\n\n', note, mL.R - best.m.R);
+
+% Figure
+sig = {x, best.y, yL}; mm = [mIn, best.m, mL];
+names = {'Raw', cname, 'Lilt'};
+col = [0.45 0.45 0.45; 0.80 0.33 0.10; 0.00 0.45 0.74];
+fig = figure('Name', 'Lilt demo', 'Color', 'w', 'Position', [100 100 1100 760]); theme(fig, 'light');
+t = (0:numel(x)-1)/fs;
+for k = 1:3
+    ax = subplot(4, 1, k);
+    y = sig{k}; plot(ax, t, y, 'Color', [col(k,:) 0.35]); hold(ax, 'on');
+    for i = 1:6
+        a = takes(i); z = cut(i+1) - 1;
+        L = 10*log10(mean(y(a:z).^2)); A = 10^(L/20)*sqrt(2);
+        plot(ax, t([a z]), [A A], 'Color', col(k,:), 'LineWidth', 2.5);
+        plot(ax, t([a z]), -[A A], 'Color', col(k,:), 'LineWidth', 2.5);
+    end
+    xline(ax, t(takes(2:end)), ':', 'Color', [0.6 0.6 0.6]);
+    ylim(ax, [-0.6 0.6]); xlim(ax, [0 t(end)]); box(ax, 'off');
+    title(ax, sprintf('%s   |   first words off by %.1f dB, takes spread %.1f dB, rhythm %.1f dB', names{k}, mm(k).J, mm(k).T, mm(k).R), ...
+        'FontWeight', 'normal', 'HorizontalAlignment', 'left', 'Units', 'normalized', 'Position', [0 1.02 0]);
+    if k == 3, xlabel(ax, 'Time (s)'); end
+end
+ax = subplot(4, 1, 4); hold(ax, 'on');
+for k = 1:3
+    [P, F] = envSpectrum(sig{k}, fs);
+    plot(ax, F, P, 'Color', col(k,:), 'LineWidth', 1.8);
+end
+xregion(ax, 2, 8, 'FaceColor', [0.9 0.9 0.9]);
+set(ax, 'XScale', 'log'); xlim(ax, [0.5 16]); xticks(ax, [0.5 1 2 4 8 16]);
+xlabel(ax, 'Envelope modulation frequency (Hz)'); ylabel(ax, 'dB');
+title(ax, 'Envelope spectrum: syllables live at 2-8 Hz (shaded)', 'FontWeight', 'normal', ...
+    'HorizontalAlignment', 'left', 'Units', 'normalized', 'Position', [0 1.02 0]);
+legend(ax, {'Raw', 'Compressor', 'Lilt'}, 'Location', 'southwest', 'Box', 'off');
+if ~isempty(png), exportgraphics(fig, png{1}, 'Resolution', 150); end
+
+% Listen
+if play
+    labels = {'1. Raw', ['2. ' cname], '3. Lilt'};
+    for k = 1:3
+        fprintf('Playing %s ...\n', labels{k});
+        y = sig{k}(1:min(end, 18*fs)); y = y/max(1, max(abs(y)));
+        sound(y, fs); pause(numel(y)/fs + 0.6);
+    end
+end
+if nargout, out = struct('fs', fs, 'takes', takes, 'raw', x, 'compressor', best.y, ...
+        'compressorSetting', cs, 'lilt', yL, 'measures', mm); end
+end
+
+function [P, F] = envSpectrum(y, fs)
+% Spectrum of the normalised 10 ms envelope, sampled at 100 Hz.
+h = round(fs/100);
+e = sqrt(movmean(y(:,1).^2, h)); e = e(1:h:end); e = e/mean(e);
+[P, F] = pwelch(e - mean(e), hann(400), 200, 2048, 100);
+P = 10*log10(P);
+end
