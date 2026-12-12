@@ -7,7 +7,9 @@ classdef LiltTest < matlab.unittest.TestCase
     methods (TestClassSetup)
         function load(tc)
             root = fileparts(fileparts(mfilename('fullpath')));
-            addpath(fullfile(root,'src'), fullfile(root,'tools'));
+            for d = {fullfile(root,'src'), fullfile(root,'tools')}
+                if isfolder(d{1}), addpath(d{1}); end
+            end
             [s,f] = audioread('Counting-16-44p1-mono-15secs.wav');
             s = resample(s(:,1), tc.fs, f); s = s(1:4*tc.fs);
             s(1:2*tc.fs) = s(1:2*tc.fs)*10^(-10/20);          % a 10 dB level jump at 2 s
@@ -63,7 +65,15 @@ classdef LiltTest < matlab.unittest.TestCase
             % MATLAB, gives the same audio as the MATLAB class at 44.1, 48 and 96 kHz.
             root = fileparts(fileparts(mfilename('fullpath')));
             vst = fullfile(root, 'build', 'Lilt.vst3');
-            tc.assumeTrue(isfolder(vst), 'build/Lilt.vst3 not built yet');
+            if ~isfolder(vst)                     % not built yet: build it (needs a C++ compiler)
+                out = fullfile(tempdir, 'lilt-vst3'); if ~isfolder(out), mkdir(out); end
+                try
+                    generateAudioPlugin('-vst3', '-outdir', out, 'Lilt');
+                catch err
+                    tc.assumeFail(['Could not build the VST3 here: ' err.message]);
+                end
+                vst = fullfile(out, 'Lilt.vst3');
+            end
             for fs = [44100 48000 96000]
                 x = resample(tc.x, fs, tc.fs);
                 h = loadAudioPlugin(vst); setSampleRate(h, fs);
