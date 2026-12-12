@@ -15,7 +15,7 @@
 %   liltEvaluate - the test: Lilt against 216 compressor settings on held-out
 %                  LibriSpeech speakers (downloads the 346 MB set if it is missing).
 %   LiltTest     - unit tests: plugin = reference, latency, ceiling, null test,
-%                  level jumps, noisy lead-ins, compiled VST3 = MATLAB class.
+%                  level jumps, noisy lead-ins, knobs, compiled VST3 = MATLAB class.
 %
 % Try it in 30 seconds
 %   liltDemo                         % about 30 s, then it plays all three

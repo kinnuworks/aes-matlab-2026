@@ -37,7 +37,7 @@ That's why so many editors still ride clip gain by hand. Lilt does what they do.
 | `loadAudioPlugin` | hosts the compiled VST3 inside MATLAB and checks that it matches the class at 44.1, 48 and 96 kHz | [tests/LiltTest.m](tests/LiltTest.m) |
 | `compressor` | the baseline: 216 settings of ratio, attack, release and threshold | [src/liltEvaluate.m](src/liltEvaluate.m) |
 | `audioTestBench` | try the plugin on any file | |
-| `matlab.unittest` | 9 tests, run by `./check.sh` | [tests/](tests) |
+| `matlab.unittest` | 12 tests, run by `./check.sh` | [tests/](tests) |
 
 ## Check it yourself
 
@@ -57,7 +57,8 @@ Our own break tests, in [tests/LiltTest.m](tests/LiltTest.m):
 - output plus "What changed" nulls back to the input;
 - no sample goes above the Ceiling;
 - a 10 dB jump comes out under 4 dB;
-- a take that opens with a second of room noise still gets its first word right (an earlier build was 8.7 dB off there).
+- a take that opens with a second of room noise still gets its first word right (an earlier build was 8.7 dB off there);
+- the plugin matches the reference at other knob settings, Evenness 0 leaves the level alone, and Rhythm 100 keeps more rhythm than Rhythm 0.
 
 ## What doesn't work yet
 

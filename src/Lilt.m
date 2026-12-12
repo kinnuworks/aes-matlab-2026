@@ -87,9 +87,9 @@ classdef Lilt < audioPlugin
         function out = process(plugin, in)
             N = size(in,1);
             out = zeros(N,2,'like',in);
-            r = plugin.Rhythm/100;
-            minPause = round((0.03 + 0.15*r)*getSampleRate(plugin));
-            slow = (3 - 2.5*r)/getSampleRate(plugin);
+            [mpSec, slowDb] = Lilt.rhythmMap(plugin.Rhythm);
+            minPause = round(mpSec*getSampleRate(plugin));
+            slow = slowDb/getSampleRate(plugin);
             fast = Lilt.FastRate/getSampleRate(plugin);
             ev = plugin.Evenness/100;
             ceilLin = 10^(plugin.Ceiling/20);
@@ -179,16 +179,36 @@ classdef Lilt < audioPlugin
 
     methods (Static)
         function p = defaults()
-            %DEFAULTS Lilt's default settings as a struct (used by Lilt.reference and liltEvaluate).
-            %   The plugin's knobs at their defaults (Target -26, Evenness 100, Rhythm 60) give these.
-            p.Target = -26;        % dBFS RMS of active speech
-            p.Evenness = 1.0;      % 0 = no levelling, 1 = full correction toward Target
+            %DEFAULTS Lilt's default settings: the knobs at Target -26, Evenness 100, Rhythm 60.
+            p = Lilt.fromKnobs(-26, 100, 60);
+        end
+
+        function [minPause, slowRate] = rhythmMap(rhythm)
+            %RHYTHMMAP Rhythm knob (0-100) to the shortest gap the gain may move fast in (s)
+            %   and the gain speed allowed while a syllable sounds (dB/s). 60 is the default
+            %   that was measured: 0.12 s and 1.5 dB/s. 0 gives 0.05 s and 3 dB/s (evenest),
+            %   100 gives 0.25 s and 0.3 dB/s (most rhythm, takes a little less even).
+            if rhythm <= 60
+                minPause = 0.05 + 0.07*rhythm/60;
+                slowRate = 3 - 1.5*rhythm/60;
+            else
+                minPause = 0.12 + 0.13*(rhythm - 60)/40;
+                slowRate = 1.5 - 1.2*(rhythm - 60)/40;
+            end
+        end
+
+        function p = fromKnobs(target, evenness, rhythm)
+            %FROMKNOBS Settings struct for Lilt.reference from the plugin's knob positions.
+            %   Rhythm (0-100) sets how long a gap must last before the gain may move fast
+            %   and how fast it may move inside a syllable (Lilt.rhythmMap). Evenness is the
+            %   share of the level error corrected.
+            p.Target = target;     % dBFS RMS of active speech
+            p.Evenness = evenness/100;  % 0 = no levelling, 1 = full correction toward Target
             p.Lookahead = 1.0;     % s
             p.FastRate = 400;       % dB/s gain change allowed in gaps between syllables
-            p.SlowRate = 1.5;      % dB/s gain change allowed while a syllable sounds
+            [p.MinPause, p.SlowRate] = Lilt.rhythmMap(rhythm);   % s, dB/s
             p.ValleyDepth = 8;     % dB below the slow envelope that counts as a gap
             p.Gate = -50;          % dBFS: quieter 10 ms frames count as silence
-            p.MinPause = 0.12;     % s: a gap must last this long before the gain may move fast
             p.RelGate = 20;        % dB: frames this far below the recent loudest voice count as silence
             p.PeakFall = 10;       % dB/s: how fast that loudest-voice reference falls
             p.NoiseMargin = 10;    % dB: frames must sit this far above the noise floor (lowest 10 ms energy in the last 2 s)
