@@ -4,7 +4,7 @@ sets = {};
 for r = [1.5 2 3 4 8 20], for rel = [0.05 0.1 0.2 0.5 1 2], for att = [0.001 0.01 0.05], for thr = [-40 -30]
   sets{end+1} = {r,att,rel,thr}; %#ok<AGROW>
 end, end, end, end
-q = liltDefaults(); V = {};
+q = Lilt.defaults(); V = {};
 for cu = [3], for rg = [0 6 10 15]
   q.CatchUp = cu; q.NoiseMargin = rg; V{end+1} = q; %#ok<AGROW>
 end, end
@@ -17,7 +17,7 @@ for k = 1:numel(progs)
   end
 
   for v = 1:numel(V)
-    y = liltCore(x,fs,V{v}); D = round(V{v}.Lookahead*fs); y = y(D+1:end); y(end+D) = 0;
+    y = Lilt.reference(x,fs,V{v}); D = round(V{v}.Lookahead*fs); y = y(D+1:end); y(end+D) = 0;
     Jl = lilt_jumperr(y,fs,bounds{k}); [~,Rl] = lilt_metrics(y,fs);
     ok = P(:,1) <= Jl; if any(ok), m = Rl - max(P(ok,2)); else, m = NaN; end
     MM(k,v) = m; JJ(k,v) = Jl; RR(k,v) = Rl - R0;

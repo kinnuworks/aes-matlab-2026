@@ -16,10 +16,10 @@ classdef LiltTest < matlab.unittest.TestCase
     end
     methods (Test)
         function pluginMatchesReference(tc)
-            q = liltDefaults(); q.Target = -36;
+            q = Lilt.defaults(); q.Target = -36;
             p = Lilt; setSampleRate(p, tc.fs); p.Ceiling = 0; p.Target = -36; reset(p);
             y = runPlugin(p, tc.x);
-            [yr,~] = liltCore(tc.x, tc.fs, q);
+            [yr,~] = Lilt.reference(tc.x, tc.fs, q);
             tc.assumeLessThan(max(abs(yr(:))), 1);   % the peak guard must stay idle here
             G = round(0.005*tc.fs);
             tc.verifyEqual(y(G+1:end,:), yr(1:end-G,:), 'AbsTol', 1e-9);
@@ -50,7 +50,7 @@ classdef LiltTest < matlab.unittest.TestCase
             [s,f] = audioread('Counting-16-44p1-mono-15secs.wav');
             s = resample(s(:,1), tc.fs, f); s = s(1:13*tc.fs);
             s(1:6*tc.fs) = s(1:6*tc.fs)*10^(-10/20);
-            y = liltCore([s s], tc.fs, liltDefaults());
+            y = Lilt.reference([s s], tc.fs, Lilt.defaults());
             D = round(tc.fs); y = y(D+1:end,1); s = s(1:end-D);
             F = round(0.01*tc.fs);
             inJump  = voicedLevel(s, 8, 12, F, s) - voicedLevel(s, 2, 6, F, s);
