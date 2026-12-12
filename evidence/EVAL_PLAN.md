@@ -1,0 +1,58 @@
+# Evaluation plan
+
+This plan is written and committed before any evaluation run. The commit hash and time of this file show that the question, the data, the baseline and the success rule were fixed before any result existed. If something has to change after a run, the change goes under "Changes after the first run" with its reason, and the original lines stay as they were.
+
+There are no real users in this evaluation. Nobody was recruited, messaged or contacted for it, and our own traffic counts as testing, never as usage.
+
+## Question
+At the same evenness of level, does Lilt keep more of a voice's 2-8 Hz syllable rhythm than every setting of a standard compressor, on held-out public speech with level jumps?
+
+## Metric and threshold
+- Evenness E (dB): standard deviation of the 2 s short-term level (RMS, dBFS, 20 ms hop) over active frames (within 40 dB of the programme's loudest frame). Lower is more even.
+- Rhythm R (dB): power of the 2-8 Hz band of the normalised 10 ms RMS envelope (2nd-order Butterworth band-pass, zero-phase) over active frames, relative to the envelope mean. Higher keeps more syllable modulation.
+- Per programme: the baseline front is every compressor setting in the sweep below. Margin M = R(Lilt) - max R over the compressor settings whose E <= E(Lilt). If no setting is that even, the programme is reported separately and not counted as a win.
+- Threshold: mean M over test programmes > 0 dB with the low end of its 95% interval above 0 dB, AND Lilt's default setting cuts mean E by at least half of the way from the input's E to the most even compressor setting's E (so it really levels).
+- Interval: 95%, from `python3 evidence/interval.py` (bootstrap over programmes).
+
+## Data
+- Dataset: LibriSpeech test-clean, https://www.openslr.org/12 (CC BY 4.0), 2,620 utterances, 40 speakers.
+- Version or hash: test-clean.tar.gz as served by openslr.org on 12 Dec 2026, 346,663,984 bytes.
+- Programmes: one per speaker: that speaker's utterances in file order, resampled to 48 kHz, joined until 60 s, each utterance scaled by a seeded random gain uniform in +-12 dB (level jumps such as mic distance and takes).
+- Split: speakers sorted by ID; the first 20 are the building slice; the last 20 are the test slice, never run while tuning.
+
+## Baseline
+- Whose: MATLAB Audio Toolbox `compressor` (MathWorks, R2026b), a standard feed-forward design (Giannoulis, Massberg & Reiss, JAES 2012). Sweep of 216 settings: ratio {1.5, 2, 3, 4, 8, 20} x attack {1, 10, 50 ms} x release {50, 100, 200, 500, 1000, 2000 ms} x threshold {-40, -30 dBFS}, knee 0, output loudness-matched to the input RMS. No published score exists on this split; the sweep is run here.
+
+## Success rule
+On the test slice: mean margin M > 0 dB with the 95% interval's low end above 0 dB, and the evenness condition above. Lilt runs at its default settings only (no per-programme tuning).
+
+## Models and seeds
+- Models: none.
+- Seeds: rng(2026) for the gains; bootstrap seed 2026.
+
+## How results are reported
+Every result names its kind at first mention, gives n, the source, the period and a 95% interval, and links its rerun command and commit. Measured numbers and estimates are kept apart, and failures are shown next to successes.
+
+| Kind | Label at first mention | Travels with the number | Never used for this kind |
+|---|---|---|---|
+| Replay on public data | Back-test on public data (<dataset>, <years>) | n records, source and licence, period, whose baseline, 95% interval, rerun command and commit | `users`, `patients helped`, `customers`, `pilot`, `deployed with`, `proven`, `clinically validated` |
+| Estimate from a replay | Estimate, not an observed result | the assumptions, and the data fields used to price it | `impact achieved`, `saved X hours for users`, `lives saved` |
+| Real public system | Test transactions from wallets we control (addresses listed), or replayed in our own forks | counts, links, addresses | `users`, `volume`, `traction` |
+| Break test | Our own break test (we tried to make it fail) | what we tried, how many attempts, what broke and what we fixed | `users`, `testers`, `validated` |
+
+The README and the submission text open their evidence section with one line before any number:
+
+> Evidence, stated plainly: no real users yet; it was built for this hackathon. Instead: <a back-test on <dataset> against <published baseline>>, <test transactions from wallets we control>, <our own break test of <the main claim>>. Each one reruns from the repo with one command.
+
+Then one card per claim:
+
+> Claim: <product> <does k of n <cases>> at <budget>.
+> Evidence type: <label from the table above>, not real users.
+> Data: <dataset, link, licence>, <period>, <n rows>. Baseline: <source> scores <x> on the same split.
+> Result: <y> (95% interval <a> to <b>).
+> Rerun: `<command>` at commit <hash>. Limits: <historical data, no live behaviour; any specific skew>.
+
+Then a short limits paragraph, in numbers: zero real users, the interval, the data's years, and the next real test, with the metric and threshold that would change the conclusion.
+
+## Changes after the first run
+<None yet. Each change: the date, what changed, and why.>
