@@ -58,6 +58,21 @@ classdef LiltTest < matlab.unittest.TestCase
             tc.assertGreaterThan(inJump, 8);           % the test signal really has the jump
             tc.verifyLessThan(abs(outJump), 4);
         end
+        function builtVst3MatchesClassAtCommonRates(tc)
+            % The compiled VST3 (generateAudioPlugin -vst3 -outdir build Lilt), hosted by
+            % MATLAB, gives the same audio as the MATLAB class at 44.1, 48 and 96 kHz.
+            root = fileparts(fileparts(mfilename('fullpath')));
+            vst = fullfile(root, 'build', 'Lilt.vst3');
+            tc.assumeTrue(isfolder(vst), 'build/Lilt.vst3 not built yet');
+            for fs = [44100 48000 96000]
+                x = resample(tc.x, fs, tc.fs);
+                h = loadAudioPlugin(vst); setSampleRate(h, fs);
+                p = Lilt; setSampleRate(p, fs); reset(p);
+                yh = runPlugin(h, x); yp = runPlugin(p, x);
+                tc.verifyLessThan(max(abs(yh(:) - yp(:))), 1e-4, sprintf('%d Hz', fs));
+                tc.verifyGreaterThan(rms(yh(:)), 1e-3, sprintf('%d Hz output not silent', fs));
+            end
+        end
     end
 end
 function L = voicedLevel(y, t0, t1, F, ref)
