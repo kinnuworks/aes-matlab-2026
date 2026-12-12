@@ -87,6 +87,29 @@ classdef LiltTest < matlab.unittest.TestCase
             rest  = 10*log10(mean(y(on+tc.fs:end).^2));
             tc.verifyLessThan(abs(first - rest), 3);
         end
+        function pluginMatchesReferenceAtOtherKnobs(tc)
+            % Target -20, Evenness 60, Rhythm 90: plugin = Lilt.fromKnobs reference.
+            p = Lilt; setSampleRate(p, tc.fs); p.Ceiling = 0; p.Target = -36; p.Evenness = 60; p.Rhythm = 90; reset(p);
+            y = runPlugin(p, tc.x);
+            yr = Lilt.reference(tc.x, tc.fs, Lilt.fromKnobs(-36, 60, 90));
+            G = round(0.005*tc.fs);
+            tc.verifyEqual(y(G+1:end,:), yr(1:end-G,:), 'AbsTol', 1e-9);
+        end
+        function rhythmKnobKeepsMoreRhythm(tc)
+            % On the demo's six-take reading, Rhythm 100 keeps more 2-8 Hz rhythm than Rhythm 0.
+            o = liltDemo('noplay'); fs = o.fs; D = fs;
+            R = zeros(1,2); k = 0;
+            for r = [0 100]
+                k = k + 1;
+                y = Lilt.reference([o.raw; zeros(D,1)], fs, Lilt.fromKnobs(-26, 100, r)); y = y(D+1:end);
+                m = Lilt.measure(y, fs, o.takes); R(k) = m.R;
+            end
+            tc.verifyGreaterThan(R(2) - R(1), 0.5);
+        end
+        function evennessZeroLeavesLevelAlone(tc)
+            [y, g] = Lilt.reference(tc.x, tc.fs, Lilt.fromKnobs(-26, 0, 60));
+            tc.verifyLessThan(max(abs(g)), 1e-9);
+        end
     end
 end
 function L = voicedLevel(y, t0, t1, F, ref)
