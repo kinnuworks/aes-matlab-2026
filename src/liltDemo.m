@@ -9,6 +9,8 @@ function out = liltDemo(varargin)
 %   and draws the level of each version and the spectrum of its envelope. The
 %   compressor's dip at 2-8 Hz is the syllable rhythm it irons out.
 %
+%   liltDemo('myvoice.wav') does the same with your own recording. Without known take
+%   changes, the compressor is matched on the spread of the 2 s level instead.
 %   liltDemo('noplay') draws without playing. liltDemo('noplay','demo.png') also saves
 %   the figure. out = liltDemo(...) returns the three signals and their measurements.
 %
@@ -17,32 +19,40 @@ function out = liltDemo(varargin)
 %   See also Lilt, liltEvaluate.
 play = ~any(strcmp(varargin, 'noplay'));
 png = varargin(endsWith(varargin, '.png'));
+own = varargin(~endsWith(varargin, '.png') & ~strcmp(varargin, 'noplay'));
 
-% 1. A reading with take-level jumps
+% 1. A reading with take-level jumps (or the user's own file)
 fs = 48000;
-[s, f0] = audioread('Rainbow-16-8-mono-114secs.wav');
-s = resample(s(1:36*f0), fs, f0);
-gainsDb = [0 -10 6 -6 9 -3];                     % one level per take
-cut = round((0:6)*6*fs) + 1; cut(end) = numel(s) + 1;
-h = round(0.01*fs); e = movmean(s.^2, h); e = e(1:h:end);     % 10 ms energy
-quiet = e < max(e)*10^(-35/10);
-for i = 2:6                                       % cut in the longest pause within 2 s
-    c = round(cut(i)/h); w = max(1, c - 200):min(numel(e), c + 200);
-    q = [false; quiet(w); false]; d = diff(q);
-    st = find(d == 1); en = find(d == -1) - 1;
-    [~, j] = max(en - st);
-    cut(i) = (w(1) - 1 + round((st(j) + en(j))/2))*h;
-end
-x = s;
-for i = 1:6
-    x(cut(i):cut(i+1)-1) = s(cut(i):cut(i+1)-1)*10^(gainsDb(i)/20);
-end
-takes = cut(1:6)';
-onsets = takes;                                   % first word of each take
-f10 = movmean(x.^2, round(0.01*fs));
-for i = 1:6
-    seg = f10(cut(i):cut(i+1)-1);
-    onsets(i) = cut(i) - 1 + find(seg > max(seg)*10^(-30/10), 1);
+if ~isempty(own)
+    [x, f0] = audioread(own{1}); x = resample(mean(x, 2), fs, f0);
+    takes = []; onsets = []; cut = [1 numel(x)+1]; gainsDb = [];
+    match = 'E';
+else
+    [s, f0] = audioread('Rainbow-16-8-mono-114secs.wav');
+    s = resample(s(1:36*f0), fs, f0);
+    gainsDb = [0 -10 6 -6 9 -3];                     % one level per take
+    cut = round((0:6)*6*fs) + 1; cut(end) = numel(s) + 1;
+    h = round(0.01*fs); e = movmean(s.^2, h); e = e(1:h:end);     % 10 ms energy
+    quiet = e < max(e)*10^(-35/10);
+    for i = 2:6                                       % cut in the longest pause within 2 s
+        c = round(cut(i)/h); w = max(1, c - 200):min(numel(e), c + 200);
+        q = [false; quiet(w); false]; d = diff(q);
+        st = find(d == 1); en = find(d == -1) - 1;
+        [~, j] = max(en - st);
+        cut(i) = (w(1) - 1 + round((st(j) + en(j))/2))*h;
+    end
+    x = s;
+    for i = 1:6
+        x(cut(i):cut(i+1)-1) = s(cut(i):cut(i+1)-1)*10^(gainsDb(i)/20);
+    end
+    takes = cut(1:6)';
+    onsets = takes;                                   % first word of each take
+    f10 = movmean(x.^2, round(0.01*fs));
+    for i = 1:6
+        seg = f10(cut(i):cut(i+1)-1);
+        onsets(i) = cut(i) - 1 + find(seg > max(seg)*10^(-30/10), 1);
+    end
+    match = 'J';
 end
 
 % 2. Lilt (Lilt.reference computes exactly what the plugin does; liltTests checks it)
@@ -58,43 +68,55 @@ for r = [1.5 2 3 4 8 20], for att = [0.001 0.01 0.05], for rel = [0.05 0.1 0.2 0
         'KneeWidth', 0, 'SampleRate', fs);
     yc = c(x); yc = yc*rms(yL)/rms(yc);
     m = Lilt.measure(yc, fs, onsets);
-    if m.J <= mL.J && m.R > bestR, best = struct('y', yc, 'm', m, 'set', [r att rel thr]); bestR = m.R; end
-    if m.J < fallbackJ, fallback = struct('y', yc, 'm', m, 'set', [r att rel thr]); fallbackJ = m.J; end
+    if m.(match) <= mL.(match) && m.R > bestR, best = struct('y', yc, 'm', m, 'set', [r att rel thr]); bestR = m.R; end
+    if m.(match) < fallbackJ, fallback = struct('y', yc, 'm', m, 'set', [r att rel thr]); fallbackJ = m.(match); end
 end, end, end, end
 if isempty(best)
     best = fallback;
-    note = 'no setting evens the takes as well as Lilt; this is the most even one';
+    note = 'is the most even setting; none is as even as Lilt';
 else
-    note = 'evens the takes at least as well as Lilt, with the most rhythm kept';
+    note = 'is as even as Lilt or more, and keeps the most rhythm of those settings';
 end
 cs = best.set;
 cname = sprintf('Compressor %g:1, attack %g ms, release %g ms, threshold %d dB', cs(1), cs(2)*1e3, cs(3)*1e3, cs(4));
 
 % Report
-fprintf('\n%-62s first words  take spread  rhythm (2-8 Hz)\n', '');
-fprintf('%-62s %6.1f dB    %6.1f dB    %6.1f dB\n', 'Raw (takes at 0, -10, +6, -6, +9, -3 dB)', mIn.J, mIn.T, mIn.R);
-fprintf('%-62s %6.1f dB    %6.1f dB    %6.1f dB\n', cname, best.m.J, best.m.T, best.m.R);
-fprintf('%-62s %6.1f dB    %6.1f dB    %6.1f dB\n', 'Lilt (defaults)', mL.J, mL.T, mL.R);
+if isempty(own), rawName = 'Raw (takes at 0, -10, +6, -6, +9, -3 dB)'; else, rawName = ['Raw: ' own{1}]; end
+rows = {rawName, mIn; cname, best.m; 'Lilt (defaults)', mL};
+if strcmp(match, 'J')
+    fprintf('\n%-62s first words  take spread  rhythm (2-8 Hz)\n', '');
+    for k = 1:3, fprintf('%-62s %6.1f dB    %6.1f dB    %6.1f dB\n', rows{k,1}, rows{k,2}.J, rows{k,2}.T, rows{k,2}.R); end
+else
+    fprintf('\n%-62s level spread  rhythm (2-8 Hz)\n', '');
+    for k = 1:3, fprintf('%-62s %6.1f dB     %6.1f dB\n', rows{k,1}, rows{k,2}.E, rows{k,2}.R); end
+end
 fprintf('The compressor shown %s.\nLilt keeps %.1f dB more syllable rhythm.\n\n', note, mL.R - best.m.R);
 
 % Figure
 sig = {x, best.y, yL}; mm = [mIn, best.m, mL];
 names = {'Raw', cname, 'Lilt'};
+if strcmp(match, 'J'), fmt = '%s   |   first words off by %.1f dB, takes spread %.1f dB, rhythm %.1f dB';
+else, fmt = '%s   |   level spread %.1f dB, rhythm %.1f dB'; end
 col = [0.45 0.45 0.45; 0.80 0.33 0.10; 0.00 0.45 0.74];
 fig = figure('Name', 'Lilt demo', 'Color', 'w', 'Position', [100 100 1100 760]); theme(fig, 'light');
 t = (0:numel(x)-1)/fs;
 for k = 1:3
     ax = subplot(4, 1, k);
     y = sig{k}; plot(ax, t, y, 'Color', [col(k,:) 0.35]); hold(ax, 'on');
-    for i = 1:6
+    for i = 1:numel(takes)
         a = takes(i); z = cut(i+1) - 1;
         L = 10*log10(mean(y(a:z).^2)); A = 10^(L/20)*sqrt(2);
         plot(ax, t([a z]), [A A], 'Color', col(k,:), 'LineWidth', 2.5);
         plot(ax, t([a z]), -[A A], 'Color', col(k,:), 'LineWidth', 2.5);
     end
-    xline(ax, t(takes(2:end)), ':', 'Color', [0.6 0.6 0.6]);
+    if isempty(takes)
+        A = sqrt(2*movmean(y.^2, 2*fs)); plot(ax, t, A, 'Color', col(k,:), 'LineWidth', 2); plot(ax, t, -A, 'Color', col(k,:), 'LineWidth', 2);
+    else
+        xline(ax, t(takes(2:end)), ':', 'Color', [0.6 0.6 0.6]);
+    end
     ylim(ax, [-0.6 0.6]); xlim(ax, [0 t(end)]); box(ax, 'off');
-    title(ax, sprintf('%s   |   first words off by %.1f dB, takes spread %.1f dB, rhythm %.1f dB', names{k}, mm(k).J, mm(k).T, mm(k).R), ...
+    if strcmp(match, 'J'), tt = sprintf(fmt, names{k}, mm(k).J, mm(k).T, mm(k).R); else, tt = sprintf(fmt, names{k}, mm(k).E, mm(k).R); end
+    title(ax, tt, ...
         'FontWeight', 'normal', 'HorizontalAlignment', 'left', 'Units', 'normalized', 'Position', [0 1.02 0]);
     if k == 3, xlabel(ax, 'Time (s)'); end
 end

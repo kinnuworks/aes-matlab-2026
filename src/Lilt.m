@@ -1,13 +1,21 @@
 classdef Lilt < audioPlugin
 %LILT Levels a voice without flattening its rhythm.
-%   A compressor evens out a voice by pushing its gain around at the speed of the
+%   A fast compressor evens out a voice by moving its gain at the speed of the
 %   syllables, which irons out the 2-8 Hz rise and fall that gives speech its lilt.
-%   Lilt listens one second ahead, works out how loud the next stretch of voice is,
-%   and moves its gain quickly only inside real pauses between words and phrases.
-%   While a syllable sounds, the gain barely moves.
+%   A slow one keeps that rhythm, but it is late every time the level changes, so the
+%   first words after a guest leans in, or after an edit, come out too loud or too quiet.
+%   Lilt listens one second ahead. It works out how loud the next stretch of voice is,
+%   sets its gain in the pause before it, and barely moves while a syllable sounds.
+%
+%   Measured on held-out public speech (LibriSpeech test-clean, speakers 21-40, each
+%   read with its takes moved by up to 12 dB): Lilt cut the level error of each take's
+%   first second from 6.5 dB to 1.3 dB. Against 216 settings of MATLAB's compressor, on
+%   the 15 speakers where some setting levelled as well as Lilt, Lilt kept more of the
+%   syllable rhythm on all 15, by 1.8 dB on average (95% interval 0.8 to 3.3 dB). On the
+%   other 5, no setting levelled as well. Rerun it with liltEvaluate('test').
 %
 %   Try it in 30 seconds:
-%       liltDemo                 % hear raw / compressor / Lilt and see the curves
+%       liltDemo                 % hear raw / best compressor / Lilt and see why
 %       audioTestBench(Lilt)     % play your own files through it
 %       generateAudioPlugin -vst3 Lilt
 %
@@ -19,9 +27,12 @@ classdef Lilt < audioPlugin
 %       Listen    Output, or What changed (the audio Lilt removed or added)
 %
 %   Latency: 1 s plus 5 ms, reported to the host with setLatencyInSamples, so the DAW
-%   lines it up. Use it on a voice track or dialogue bus, not live monitoring.
+%   lines it up. Use it on a voice track or dialogue bus, not for live monitoring.
 %
-%   See also liltDemo, liltEvaluate, liltTests.
+%   For analysis: Lilt.reference(x, fs) runs the same leveller on a whole signal,
+%   Lilt.measure(y, fs, takeStarts) gives the evenness and rhythm numbers above.
+%
+%   See also liltDemo, liltEvaluate, LiltTest.
 
     properties
         Target = -26;
