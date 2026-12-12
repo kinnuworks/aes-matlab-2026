@@ -47,7 +47,7 @@ for k = 1:n
         yc = c(x); yc = yc*rms(x)/rms(yc);
         [P(i,2), P(i,3)] = metrics(yc, fs); P(i,1) = jumpErr(yc, fs, bounds{k});
     end
-    y = Lilt.reference(x, fs, p); y = [y(D+1:end); zeros(D,1)];   % undo the lookahead delay
+    y = Lilt.reference([x; zeros(D,1)], fs, p); y = y(D+1:end);   % flush the lookahead, undo its delay
     [T.E_lilt(k), T.R_lilt(k)] = metrics(y, fs); T.J_lilt(k) = jumpErr(y, fs, bounds{k});
     T.J_compMin(k) = min(P(:,1)); T.E_compMin(k) = min(P(:,2));
     okJ = P(:,1) <= T.J_lilt(k); T.nCompAtJ(k) = nnz(okJ);
