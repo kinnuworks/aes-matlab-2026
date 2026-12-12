@@ -7,12 +7,14 @@ classdef Lilt < audioPlugin
 %   Lilt listens one second ahead. It works out how loud the next stretch of voice is,
 %   sets its gain in the pause before it, and barely moves while a syllable sounds.
 %
-%   Measured on held-out public speech (LibriSpeech test-clean, speakers 21-40, each
-%   read with its takes moved by up to 12 dB): Lilt cut the level error of each take's
-%   first second from 6.5 dB to 1.3 dB. Against 216 settings of MATLAB's compressor, on
-%   the 15 speakers where some setting levelled as well as Lilt, Lilt kept more of the
-%   syllable rhythm on all 15, by 1.8 dB on average (95% interval 0.8 to 3.3 dB). On the
-%   other 5, no setting levelled as well. Rerun it with liltEvaluate('test').
+%   Evidence: a back-test on public data (LibriSpeech test-clean), not real users.
+%   Held-out speakers 21-40, each read with its takes moved by up to 12 dB: Lilt cut
+%   the level error of each take's first second from 6.5 dB to 1.3 dB. Against 216
+%   settings of MATLAB's compressor, on the 15 speakers where some setting levelled as
+%   well as Lilt, Lilt kept more of the syllable rhythm on all 15, by 1.8 dB on average
+%   (95% interval 0.8 to 3.3 dB). On the other 5, no setting levelled as well. Rerun it with liltEvaluate('test').
+%   Our own break tests: runtests('LiltTest') (12 tests, including the compiled VST3
+%   against this class at 44.1, 48 and 96 kHz).
 %
 %   Try it in 30 seconds:
 %       liltDemo                 % hear raw / best compressor / Lilt and see why
