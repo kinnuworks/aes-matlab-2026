@@ -1,0 +1,48 @@
+Checks run on commit 83f5e36 (Help header: methods it builds on (BS.1770 gating, 2-8 Hz speech modul)
+Run at 2026-12-12 22:31 UTC by tools/record_checks.sh on macOS 26.6.2, arm64
+
+26.2.0.3476561 (R2026b) Update 3
+........
+........
+    {'Lilt.component'}    {'Lilt.vst3'}    {'log.txt'}
+Checking plugin class 'Lilt'... passed.
+Generating testbench file 'testbench_Lilt.m'... done.
+Running testbench... passed.
+Generating mex file 'testbench_Lilt_mex.mexmaca64'... done.
+Running mex testbench... passed.
+Deleting testbench.
+Ready to generate audio plugin.
+Running LiltTest
+........Trying 216 compressor settings ...
+                                                               first words  take spread  rhythm (2-8 Hz)
+Raw (takes at 0, -10, +6, -6, +9, -3 dB)                          7.4 dB       6.6 dB      -3.0 dB
+Compressor 20:1, attack 1 ms, release 2000 ms, threshold -40 dB    1.6 dB       0.6 dB      -6.7 dB
+Lilt (defaults)                                                   1.6 dB       0.4 dB      -4.8 dB
+The compressor shown is as even as Lilt or more, and keeps the most rhythm of those settings.
+Lilt keeps 1.9 dB more syllable rhythm.
+..
+Done LiltTest
+__________
+                          Name                          Passed    Failed    Incomplete    Duration       Details   
+    ________________________________________________    ______    ______    __________    _________    ____________
+    {'LiltTest/pluginMatchesReference'             }    true      false       false         0.58991
+    {'LiltTest/reportsItsLatency'                  }    true      false       false        0.054517
+    {'LiltTest/neverExceedsCeiling'                }    true      false       false         0.11989
+    {'LiltTest/whatChangedPlusOutputIsTheInput'    }    true      false       false         0.23601
+    {'LiltTest/evensOutALevelJump'                 }    true      false       false         0.06299
+    {'LiltTest/builtVst3MatchesClassAtCommonRates' }    true      false       false          4.8392
+    {'LiltTest/firstWordAfterNoisyLeadInIsLevelled'}    true      false       false        0.059707
+    {'LiltTest/pluginMatchesReferenceAtOtherKnobs' }    true      false       false         0.11409
+    {'LiltTest/rhythmKnobKeepsMoreRhythm'          }    true      false       false          9.6977
+    {'LiltTest/evennessZeroLeavesLevelAlone'       }    true      false       false       0.0099746
+ans = 
+  1×10 TestResult array with properties:
+    Name
+    Passed
+    Failed
+    Incomplete
+    Duration
+    Details
+Totals:
+   10 Passed, 0 Failed, 0 Incomplete.
+   15.784 seconds testing time.
