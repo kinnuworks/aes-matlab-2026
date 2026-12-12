@@ -73,6 +73,20 @@ classdef LiltTest < matlab.unittest.TestCase
                 tc.verifyGreaterThan(rms(yh(:)), 1e-3, sprintf('%d Hz output not silent', fs));
             end
         end
+        function firstWordAfterNoisyLeadInIsLevelled(tc)
+            % A take that opens with a second of room noise and breath: the first second of
+            % speech comes out within 3 dB of the rest of the take (the gate must not mistake
+            % the lead-in for voice; the build before 94da753 was 8.7 dB off here).
+            [s,f] = audioread('Rainbow-16-8-mono-114secs.wav');
+            s = resample(s(1:8*f), tc.fs, f);
+            f10 = movmean(s.^2, round(0.01*tc.fs));
+            on = find(f10 > max(f10)*10^(-30/10), 1);
+            tc.assertGreaterThan(on/tc.fs, 0.5);        % the clip really has a lead-in
+            D = tc.fs; y = Lilt.reference([s; zeros(D,1)], tc.fs); y = y(D+1:end);
+            first = 10*log10(mean(y(on:on+tc.fs-1).^2));
+            rest  = 10*log10(mean(y(on+tc.fs:end).^2));
+            tc.verifyLessThan(abs(first - rest), 3);
+        end
     end
 end
 function L = voicedLevel(y, t0, t1, F, ref)

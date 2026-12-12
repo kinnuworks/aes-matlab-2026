@@ -11,7 +11,8 @@ cd "$(dirname "$0")"
 MATLAB="${MATLAB:-/Applications/MATLAB_R2026b.app/bin/matlab}"
 mkdir -p .kit/logs
 # Unit tests (measurement harness first, then every plugin's tests) and validateAudioPlugin on every plugin in src/.
-"$MATLAB" -batch "addpath('src','tools'); r = runtests('tests'); disp(table(r)); assertSuccess(r); \
+mkdir -p build
+"$MATLAB" -batch "addpath('src','tools'); generateAudioPlugin('-vst3','-outdir','build','Lilt'); r = runtests('tests'); disp(table(r)); assertSuccess(r); \
   f = dir('src/*.m'); for k = 1:numel(f), [~,n] = fileparts(f(k).name); \
   if any(strcmp(superclasses(n),'audioPlugin')), validateAudioPlugin('-nomex', n); end, end" \
   > .kit/logs/check-matlab.log 2>&1 || { tail -n 40 .kit/logs/check-matlab.log; echo "check.sh: MATLAB checks FAILED"; exit 1; }
