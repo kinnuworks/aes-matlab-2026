@@ -69,9 +69,12 @@ def number(cell, where):
     if c.lower() in FALSE:
         return 0.0
     try:
-        return float(c.replace(",", ""))
+        x = float(c.replace(",", ""))
     except ValueError:
         sys.exit("interval.py: %s: %r isn't a number, yes/no or true/false" % (where, cell))
+    if math.isinf(x):
+        sys.exit("interval.py: %s: %r is infinite; fix the data before computing an interval" % (where, cell))
+    return x
 
 
 def read_columns(path, names):
