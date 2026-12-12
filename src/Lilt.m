@@ -1,0 +1,178 @@
+classdef Lilt < audioPlugin
+%LILT Levels a voice without flattening its rhythm.
+%   A compressor evens out a voice by pushing its gain around at the speed of the
+%   syllables, which irons out the 2-8 Hz rise and fall that gives speech its lilt.
+%   Lilt listens one second ahead, works out how loud the next stretch of voice is,
+%   and moves its gain quickly only inside real pauses between words and phrases.
+%   While a syllable sounds, the gain barely moves.
+%
+%   Try it in 30 seconds:
+%       liltDemo                 % hear raw / compressor / Lilt and see the curves
+%       audioTestBench(Lilt)     % play your own files through it
+%       generateAudioPlugin -vst3 Lilt
+%
+%   Controls
+%       Target    loudness of the voice after Lilt, dBFS RMS of voiced audio
+%       Evenness  how much of the gap to Target is corrected (0-100 %)
+%       Rhythm    how strictly gain changes are kept to pauses (higher = more lilt kept)
+%       Ceiling   peak guard: no output sample goes above this (dBFS)
+%       Listen    Output, or What changed (the audio Lilt removed or added)
+%
+%   Latency: 1 s plus 5 ms, reported to the host with setLatencyInSamples, so the DAW
+%   lines it up. Use it on a voice track or dialogue bus, not live monitoring.
+%
+%   See also liltDemo, liltEvaluate, liltTests.
+
+    properties
+        Target = -26;
+        Evenness = 100;
+        Rhythm = 60;
+        Ceiling = -1;
+        Listen = 'Output';
+    end
+
+    properties (Constant)
+        PluginInterface = audioPluginInterface( ...
+            audioPluginParameter('Target','DisplayName','Target','Label','dBFS','Mapping',{'lin',-36,-12},'Style','rotaryknob','Layout',[1 1]), ...
+            audioPluginParameter('Evenness','DisplayName','Evenness','Label','%','Mapping',{'lin',0,100},'Style','rotaryknob','Layout',[1 2]), ...
+            audioPluginParameter('Rhythm','DisplayName','Rhythm','Label','%','Mapping',{'lin',0,100},'Style','rotaryknob','Layout',[1 3]), ...
+            audioPluginParameter('Ceiling','DisplayName','Ceiling','Label','dBFS','Mapping',{'lin',-12,0},'Style','rotaryknob','Layout',[1 4]), ...
+            audioPluginParameter('Listen','DisplayName','Listen','Mapping',{'enum','Output','What changed'},'Style','vrocker','Layout',[1 5]), ...
+            audioPluginGridLayout('RowHeight',[140 24],'ColumnWidth',[110 110 110 110 110]), ...
+            'PluginName','Lilt','VendorName','Lilt','VendorVersion','1.0.0', ...
+            'InputChannels',2,'OutputChannels',2);
+        MaxLookahead = 192000;      % 1 s at up to 192 kHz
+        MaxGuard = 960;             % 5 ms at up to 192 kHz
+        Gate = 1e-5;                % -50 dBFS: quieter 10 ms frames count as silence
+        ValleyDepth = 0.3981;       % -8 dB below the slow envelope counts as a gap
+        FastRate = 400;             % dB/s allowed inside a pause
+        Range = 18;                 % dB max boost or cut
+        RelGate = 0.01;             % frames 20 dB below the recent loudest voice count as silence
+        NoiseMargin = 10;           % power ratio: frames must sit 10 dB above the tracked noise floor
+        CatchUp = 3;                % dB of level error per extra multiple of the in-syllable speed
+    end
+
+    properties (Access = private)
+        D = 48000;  G = 240;
+        eBuf; aBuf; xBuf; w = 1; sumE = 0; cnt = 0;
+        e10 = 0; pS = 1e-4; ef = 0; g = 0; gs = 0; quiet = 0; started = false; pkE = 0;
+        bMin; bi = 1; cur = Inf; bc = 0; nIn = 0;
+        zBuf; dBuf; gw = 1; pk = 1;
+        aE; aS; aFa; aFr; aG; aPk; pkDecay;
+    end
+
+    methods
+        function plugin = Lilt()
+            plugin.eBuf = zeros(Lilt.MaxLookahead,1);
+            plugin.aBuf = false(Lilt.MaxLookahead,1);
+            plugin.xBuf = zeros(Lilt.MaxLookahead,2);
+            plugin.zBuf = zeros(Lilt.MaxGuard,2);
+            plugin.dBuf = zeros(Lilt.MaxGuard,2);
+            plugin.bMin = Inf(8,1);
+            setTimeConstants(plugin, 44100);
+        end
+
+        function out = process(plugin, in)
+            N = size(in,1);
+            out = zeros(N,2,'like',in);
+            r = plugin.Rhythm/100;
+            minPause = round((0.03 + 0.15*r)*getSampleRate(plugin));
+            slow = (3 - 2.5*r)/getSampleRate(plugin);
+            fast = Lilt.FastRate/getSampleRate(plugin);
+            ev = plugin.Evenness/100;
+            ceilLin = 10^(plugin.Ceiling/20);
+            D = plugin.D; G = plugin.G;
+            blk = round(0.25*getSampleRate(plugin)); skip = round(0.03*getSampleRate(plugin));
+            for n = 1:N
+                x1 = double(in(n,1)); x2 = double(in(n,min(2,size(in,2))));
+                xmn = 0.5*(x1 + x2); v = xmn*xmn;
+                plugin.e10 = plugin.aE*plugin.e10 + (1-plugin.aE)*v;
+                plugin.pkE = max(plugin.e10, plugin.pkE*plugin.pkDecay);
+                % noise floor: lowest 10 ms energy over the last eight 0.25 s blocks
+                plugin.nIn = plugin.nIn + 1;
+                if plugin.nIn > skip, plugin.cur = min(plugin.cur, plugin.e10); end
+                plugin.bc = plugin.bc + 1;
+                if plugin.bc >= blk
+                    plugin.bMin(plugin.bi) = plugin.cur; plugin.bi = mod(plugin.bi, 8) + 1;
+                    plugin.cur = Inf; plugin.bc = 0;
+                end
+                nf = min(min(plugin.bMin), plugin.cur); if isinf(nf), nf = 0; end
+                act = plugin.e10 > Lilt.Gate && plugin.e10 > Lilt.RelGate*plugin.pkE && plugin.e10 > Lilt.NoiseMargin*nf;
+                w = plugin.w;
+                if plugin.aBuf(w), plugin.sumE = plugin.sumE - plugin.eBuf(w); plugin.cnt = plugin.cnt - 1; end
+                xo1 = plugin.xBuf(w,1); xo2 = plugin.xBuf(w,2); voicedOut = plugin.aBuf(w);   % the delayed sample: output now
+                plugin.eBuf(w) = v; plugin.aBuf(w) = act; plugin.xBuf(w,1) = x1; plugin.xBuf(w,2) = x2;
+                if act, plugin.sumE = plugin.sumE + v; plugin.cnt = plugin.cnt + 1; end
+                w = w + 1; if w > D, w = 1; end
+                plugin.w = w;
+                if plugin.cnt > 0.05*D
+                    L = 10*log10(max(plugin.sumE,1e-20)/plugin.cnt);
+                    gt = max(-Lilt.Range, min(Lilt.Range, ev*(plugin.Target - L)));
+                    if ~plugin.started, plugin.g = gt; plugin.gs = gt; plugin.started = true; end
+                else
+                    gt = plugin.g;
+                end
+                xo = 0.5*(xo1 + xo2); a = abs(xo);
+                if a > plugin.ef, plugin.ef = plugin.aFa*plugin.ef + (1-plugin.aFa)*a;
+                else,             plugin.ef = plugin.aFr*plugin.ef + (1-plugin.aFr)*a; end
+                plugin.pS = plugin.aS*plugin.pS + (1-plugin.aS)*xo*xo;
+                if ~voicedOut || plugin.ef < Lilt.ValleyDepth*sqrt(plugin.pS)
+                    plugin.quiet = plugin.quiet + 1;
+                else
+                    plugin.quiet = 0;
+                end
+                if plugin.quiet >= minPause, step = fast;
+                else, step = slow*max(1, abs(gt - plugin.g)/Lilt.CatchUp); end
+                plugin.g = plugin.g + max(-step, min(step, gt - plugin.g));
+                plugin.gs = plugin.aG*plugin.gs + (1-plugin.aG)*plugin.g;
+                gl = 10^(plugin.gs/20);
+                z1 = xo1*gl; z2 = xo2*gl;
+                % peak guard: G-sample lookahead, gain ramps down before an over arrives
+                gw = plugin.gw;
+                zd1 = plugin.zBuf(gw,1); zd2 = plugin.zBuf(gw,2); d1 = plugin.dBuf(gw,1); d2 = plugin.dBuf(gw,2);
+                plugin.zBuf(gw,1) = z1; plugin.zBuf(gw,2) = z2; plugin.dBuf(gw,1) = xo1; plugin.dBuf(gw,2) = xo2;
+                gw = gw + 1; if gw > G, gw = 1; end
+                plugin.gw = gw;
+                need = 1; m0 = max(abs(zd1), abs(zd2));
+                if m0 > ceilLin, need = ceilLin/m0; end
+                for k = 1:G
+                    m = max(abs(plugin.zBuf(k,1)), abs(plugin.zBuf(k,2)));
+                    if m*need > ceilLin, need = ceilLin/m; end
+                end
+                if need < plugin.pk, plugin.pk = need;
+                else, plugin.pk = plugin.aPk*plugin.pk + (1-plugin.aPk)*need; end
+                y1 = zd1*plugin.pk; y2 = zd2*plugin.pk;
+                if strcmp(plugin.Listen, 'What changed')
+                    y1 = d1 - y1; y2 = d2 - y2;
+                end
+                out(n,1) = y1; out(n,2) = y2;
+            end
+        end
+
+        function reset(plugin)
+            fs = getSampleRate(plugin);
+            setTimeConstants(plugin, fs);
+            plugin.D = min(Lilt.MaxLookahead, round(fs));
+            plugin.G = min(Lilt.MaxGuard, round(0.005*fs));
+            plugin.eBuf(:) = 0; plugin.aBuf(:) = false; plugin.xBuf(:) = 0;
+            plugin.zBuf(:) = 0; plugin.dBuf(:) = 0;
+            plugin.w = 1; plugin.gw = 1; plugin.sumE = 0; plugin.cnt = 0;
+            plugin.e10 = 0; plugin.pS = 1e-4; plugin.ef = 0; plugin.g = 0; plugin.gs = 0;
+            plugin.quiet = 0; plugin.pk = 1; plugin.started = false; plugin.pkE = 0;
+            plugin.bMin(:) = Inf; plugin.bi = 1; plugin.cur = Inf; plugin.bc = 0; plugin.nIn = 0;
+            setLatencyInSamples(plugin, plugin.D + plugin.G);
+        end
+    end
+
+    methods (Access = private)
+        function setTimeConstants(plugin, fs)
+            plugin.aE  = exp(-1/(0.010*fs));
+            plugin.aS  = exp(-1/(0.300*fs));
+            plugin.aFa = exp(-1/(0.003*fs));
+            plugin.aFr = exp(-1/(0.030*fs));
+            plugin.aG  = exp(-1/(0.005*fs));
+            plugin.aPk = exp(-1/(0.050*fs));
+            plugin.pkDecay = 10^(-1/fs);        % loudest-voice reference falls 10 dB/s
+        end
+    end
+end
