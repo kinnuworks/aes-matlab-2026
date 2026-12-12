@@ -30,7 +30,7 @@ classdef Lilt < audioPlugin
 %   lines it up. Use it on a voice track or dialogue bus, not for live monitoring.
 %
 %   For analysis: Lilt.reference(x, fs) runs the same leveller on a whole signal,
-%   Lilt.measure(y, fs, takeStarts) gives the evenness and rhythm numbers above.
+%   Lilt.measure(y, fs, takeStarts) gives the level-error and rhythm numbers above.
 %
 %   See also liltDemo, liltEvaluate, LiltTest.
 
@@ -198,7 +198,7 @@ classdef Lilt < audioPlugin
         end
 
         function m = measure(y, fs, takeStarts)
-            %MEASURE How even and how lively a voice is: m.J, m.T, m.E, m.R (all dB).
+            %MEASURE Level error and rhythm of a voice: m.J, m.T, m.E, m.R (all dB).
             %   m = Lilt.measure(y, fs, takeStarts) for audio y at fs Hz, with the first
             %   sample of each take (clip, sentence or mic position) in takeStarts.
             %   J  jump error: level of each take's first second against the median take

@@ -95,8 +95,8 @@ fprintf('The compressor shown %s.\nLilt keeps %.1f dB more syllable rhythm.\n\n'
 % Figure
 sig = {x, best.y, yL}; mm = [mIn, best.m, mL];
 names = {'Raw', cname, 'Lilt'};
-if strcmp(match, 'J'), fmt = '%s   |   first words off by %.1f dB, takes spread %.1f dB, rhythm %.1f dB';
-else, fmt = '%s   |   level spread %.1f dB, rhythm %.1f dB'; end
+if strcmp(match, 'J'), fmt = '%s   |   first words off by %.1f dB   takes spread %.1f dB   rhythm kept %.1f dB';
+else, fmt = '%s   |   level spread %.1f dB   rhythm kept %.1f dB'; end
 col = [0.45 0.45 0.45; 0.80 0.33 0.10; 0.00 0.45 0.74];
 fig = figure('Name', 'Lilt demo', 'Color', 'w', 'Position', [100 100 1100 760]); theme(fig, 'light');
 t = (0:numel(x)-1)/fs;
@@ -119,6 +119,10 @@ for k = 1:3
     title(ax, tt, ...
         'FontWeight', 'normal', 'HorizontalAlignment', 'left', 'Units', 'normalized', 'Position', [0 1.02 0]);
     if k == 3, xlabel(ax, 'Time (s)'); end
+    if k == 1 && ~isempty(takes)
+        text(ax, 0.995, 0.9, 'bars: level of each take', 'Units', 'normalized', ...
+            'HorizontalAlignment', 'right', 'Color', [0.35 0.35 0.35], 'FontSize', 9);
+    end
 end
 ax = subplot(4, 1, 4); hold(ax, 'on');
 for k = 1:3
@@ -126,11 +130,19 @@ for k = 1:3
     plot(ax, F, P, 'Color', col(k,:), 'LineWidth', 1.8);
 end
 xregion(ax, 2, 8, 'FaceColor', [0.9 0.9 0.9]);
+ylim(ax, [-30 3]); text(ax, 2.1, 1.5, 'higher here = more syllable rhythm kept', 'Units', 'data', ...
+    'VerticalAlignment', 'middle', 'Color', [0.3 0.3 0.3], 'FontSize', 9);
 set(ax, 'XScale', 'log'); xlim(ax, [0.5 16]); xticks(ax, [0.5 1 2 4 8 16]);
 xlabel(ax, 'Envelope modulation frequency (Hz)'); ylabel(ax, 'dB');
 title(ax, 'Envelope spectrum: syllables live at 2-8 Hz (shaded)', 'FontWeight', 'normal', ...
     'HorizontalAlignment', 'left', 'Units', 'normalized', 'Position', [0 1.02 0]);
 legend(ax, {'Raw', 'Compressor', 'Lilt'}, 'Location', 'southwest', 'Box', 'off');
+if strcmp(match, 'J')
+    head = 'The compressor is the one of 216 settings that gets the first words as right as Lilt and keeps the most rhythm doing it.';
+else
+    head = 'The compressor is the one of 216 settings that is as even as Lilt and keeps the most rhythm doing it.';
+end
+sgtitle(fig, {head, 'Rhythm kept: power of the 2-8 Hz syllable modulation of the envelope, in dB. Closer to 0 = livelier; the raw voice is the reference.'}, 'FontSize', 10);
 if ~isempty(png), exportgraphics(fig, png{1}, 'Resolution', 150); end
 
 % Listen
