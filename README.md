@@ -1,6 +1,6 @@
 # Lilt
 
-Lilt levels a voice without flattening its rhythm.
+Lilt is a look-ahead voice compressor that keeps the rhythm of speech. It levels a voice without flattening it, and it was built for the AES MATLAB Plugin Hackathon 2026, whose theme is dynamic range compression.
 
 It is a MATLAB audio plugin, built as an `audioPlugin` class. The same code runs inside MATLAB, where it is measured against MATLAB's own `compressor`, and compiles to VST3 and AU with `generateAudioPlugin`.
 
@@ -8,12 +8,17 @@ It is a MATLAB audio plugin, built as an `audioPlugin` class. The same code runs
 
 *`liltDemo` output. Raw: six takes at 0, -10, +6, -6, +9 and -3 dB. Middle: the only setting out of 216 that gets the first words as right as Lilt does (20:1, 1 ms attack, 2 s release). Bottom: Lilt. In the envelope spectrum, the 2-8 Hz band is where syllables live, and the compressor sits lowest there.*
 
+![The 1 kHz step test: input blocks at -40, -10, -40, -20, -40 dBFS; Lilt's output and gain at Evenness 100 and 50](docs/liltSteps.png)
+
+*`liltDemo('steps')` output: the step test from the judge's brief, run through the plugin. Every block settles within 4 ms; Evenness 50 gives 2:1.*
+
 **Try it in 30 seconds** (MATLAB R2026b with Audio Toolbox):
 
 ```matlab
 addpath src
 liltDemo                        % raw / best compressor / Lilt, plotted then played
 liltDemo('myvoice.wav')         % the same on your own recording
+liltDemo('steps')               % the 1 kHz step test: attack, release, ratio
 audioTestBench(Lilt)            % play anything through the plugin
 generateAudioPlugin -vst3 Lilt  % or -au, then load it in your DAW
 ```
