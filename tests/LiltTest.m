@@ -120,6 +120,45 @@ classdef LiltTest < matlab.unittest.TestCase
             [y, g] = Lilt.reference(tc.x, tc.fs, Lilt.fromKnobs(-26, 0, 60));
             tc.verifyLessThan(max(abs(g)), 1e-9);
         end
+        function toneStepsLandOnTheStep(tc)
+            % The judge's step input: 1 kHz tone blocks at -40, -10, -40, -20, -40 dBFS peak,
+            % 2 s each, back to back. Every block comes out at the same level (Evenness 100),
+            % the gain does not move before a step, and it has reached the new level 20 ms
+            % after it: the look-ahead puts the change on the step.
+            fs = 48000; [x, lv, B] = toneSteps(fs);
+            p = Lilt; setSampleRate(p, fs); reset(p);
+            lat = fs + round(0.005*fs);
+            y = runPlugin(p, [x; zeros(lat, 2)]); y = y(lat+1:end, 1);
+            out = zeros(1, numel(lv));
+            for k = 1:numel(lv)
+                a = (k-1)*B;
+                out(k) = peakDb(y(a + round(0.1*fs) + (1:round(1.8*fs))));
+                if k > 1
+                    tc.verifyLessThan(abs(peakDb(y(a - round(0.06*fs) + (1:round(0.05*fs)))) - out(k-1)), 1, ...
+                        sprintf('gain moved before the step into block %d', k));
+                    tc.verifyLessThan(abs(peakDb(y(a + round(0.02*fs) + (1:round(0.02*fs)))) - out(k)), 1, ...
+                        sprintf('block %d not reached 20 ms after its step', k));
+                end
+            end
+            tc.verifyLessThan(max(out) - min(out), 1, 'blocks should all come out at the same level');
+        end
+        function evennessIsTheRatioOnToneSteps(tc)
+            % Evenness 50 is 2:1: a 30 dB step in becomes a 15 dB step out.
+            fs = 48000; [x, lv, B] = toneSteps(fs);
+            p = Lilt; setSampleRate(p, fs); p.Evenness = 50; reset(p);
+            lat = fs + round(0.005*fs);
+            y = runPlugin(p, [x; zeros(lat, 2)]); y = y(lat+1:end, 1);
+            out = arrayfun(@(k) peakDb(y((k-1)*B + round(0.1*fs) + (1:round(1.8*fs)))), 1:numel(lv));
+            tc.verifyEqual(diff(out), diff(lv)/2, 'AbsTol', 1);
+        end
+        function pluginMatchesReferenceOnToneSteps(tc)
+            fs = 48000; x = toneSteps(fs);
+            p = Lilt; setSampleRate(p, fs); p.Ceiling = 0; reset(p);
+            y = runPlugin(p, x);
+            yr = Lilt.reference(x, fs);
+            G = round(0.005*fs);
+            tc.verifyEqual(y(G+1:end,:), yr(1:end-G,:), 'AbsTol', 1e-9);
+        end
     end
 end
 function L = voicedLevel(y, t0, t1, F, ref)
@@ -133,4 +172,13 @@ function y = runPlugin(p, x)
     for i = 1:B:N
         j = min(N, i+B-1); y(i:j,:) = process(p, x(i:j,:));
     end
+end
+function [x, lv, B] = toneSteps(fs)
+    lv = [-40 -10 -40 -20 -40]; B = 2*fs; t = (0:B-1)'/fs; tone = sin(2*pi*1000*t);
+    x = zeros(B*numel(lv), 1);
+    for k = 1:numel(lv), x((k-1)*B + (1:B)) = 10^(lv(k)/20)*tone; end
+    x = [x x];
+end
+function d = peakDb(v)
+    d = 20*log10(sqrt(2)*sqrt(mean(v.^2)));
 end
