@@ -132,7 +132,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if not 0 < a.level < 1:
         ap.error("--level must be between 0 and 1")
-    pct = "%g%%" % (a.level * 100)
+    pct = "%.10g%%" % (a.level * 100)
 
     if a.cmd == "wilson":
         try:

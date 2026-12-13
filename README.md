@@ -42,7 +42,7 @@ That's why so many editors still ride clip gain by hand. Lilt does what they do.
 | `loadAudioPlugin` | hosts the compiled VST3 inside MATLAB and checks that it matches the class at 44.1, 48 and 96 kHz | [tests/LiltTest.m](tests/LiltTest.m) |
 | `compressor` | the baseline: 216 settings of ratio, attack, release and threshold | [src/liltEvaluate.m](src/liltEvaluate.m) |
 | `audioTestBench` | try the plugin on any file | |
-| `matlab.unittest` | 12 tests, run by `./check.sh` | [tests/](tests) |
+| `matlab.unittest` | 16 tests (14 in LiltTest, 2 in HarnessTest), run by `./check.sh`; latest run in [evidence/checks.txt](evidence/checks.txt) | [tests/](tests) |
 
 ## Check it yourself
 
