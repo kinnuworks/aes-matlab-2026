@@ -1,5 +1,5 @@
-Checks run on commit 9ec063d (Steady steps: cuts start 5 ms early, boosts wait for the step, 1 ms sm)
-Run at 2026-12-13 12:36 UTC by tools/record_checks.sh on macOS 26.6.2, arm64
+Checks run on commit 15907c6 (Steady stretches date from where they went flat unless the transition )
+Run at 2026-12-13 13:26 UTC by tools/record_checks.sh on macOS 26.6.2, arm64
 
 26.2.0.3476561 (R2026b) Update 3
 ........
@@ -20,26 +20,27 @@ Compressor 20:1, attack 1 ms, release 2000 ms, threshold -40 dB    1.6 dB       
 Lilt (defaults)                                                   1.6 dB       0.4 dB      -4.8 dB
 The compressor shown is as even as Lilt or more, and keeps the most rhythm of those settings.
 Lilt keeps 1.9 dB more syllable rhythm.
-.. ...
+.. ....
 Done LiltTest
 __________
                           Name                          Passed    Failed    Incomplete    Duration      Details   
     ________________________________________________    ______    ______    __________    ________    ____________
-    {'LiltTest/pluginMatchesReference'             }    true      false       false        0.79621
-    {'LiltTest/reportsItsLatency'                  }    true      false       false        0.11379
-    {'LiltTest/neverExceedsCeiling'                }    true      false       false        0.16782
-    {'LiltTest/whatChangedPlusOutputIsTheInput'    }    true      false       false        0.43209
-    {'LiltTest/evensOutALevelJump'                 }    true      false       false        0.10642
-    {'LiltTest/builtVst3MatchesClassAtCommonRates' }    true      false       false         6.2094
-    {'LiltTest/firstWordAfterNoisyLeadInIsLevelled'}    true      false       false       0.088464
-    {'LiltTest/pluginMatchesReferenceAtOtherKnobs' }    true      false       false        0.13954
-    {'LiltTest/rhythmKnobKeepsMoreRhythm'          }    true      false       false         15.371
-    {'LiltTest/evennessZeroLeavesLevelAlone'       }    true      false       false       0.015765
-    {'LiltTest/toneStepsLandOnTheStep'             }    true      false       false         5.4496
-    {'LiltTest/evennessIsTheRatioOnToneSteps'      }    true      false       false         13.579
-    {'LiltTest/pluginMatchesReferenceOnToneSteps'  }    true      false       false         12.491
+    {'LiltTest/pluginMatchesReference'             }    true      false       false         2.6776
+    {'LiltTest/reportsItsLatency'                  }    true      false       false        0.35354
+    {'LiltTest/neverExceedsCeiling'                }    true      false       false        0.46658
+    {'LiltTest/whatChangedPlusOutputIsTheInput'    }    true      false       false        0.98111
+    {'LiltTest/evensOutALevelJump'                 }    true      false       false        0.22043
+    {'LiltTest/builtVst3MatchesClassAtCommonRates' }    true      false       false          18.74
+    {'LiltTest/firstWordAfterNoisyLeadInIsLevelled'}    true      false       false        0.43916
+    {'LiltTest/pluginMatchesReferenceAtOtherKnobs' }    true      false       false         0.6981
+    {'LiltTest/rhythmKnobKeepsMoreRhythm'          }    true      false       false         44.947
+    {'LiltTest/evennessZeroLeavesLevelAlone'       }    true      false       false       0.046323
+    {'LiltTest/toneStepsLandOnTheStep'             }    true      false       false          19.36
+    {'LiltTest/evennessIsTheRatioOnToneSteps'      }    true      false       false         16.826
+    {'LiltTest/pluginMatchesReferenceOnToneSteps'  }    true      false       false         17.685
+    {'LiltTest/steadyBranchNeverFiresOnSpeech'     }    true      false       false         24.492
 ans = 
-  1×13 TestResult array with properties:
+  1×14 TestResult array with properties:
     Name
     Passed
     Failed
@@ -47,5 +48,5 @@ ans =
     Duration
     Details
 Totals:
-   13 Passed, 0 Failed, 0 Incomplete.
-   54.9602 seconds testing time.
+   14 Passed, 0 Failed, 0 Incomplete.
+   147.9324 seconds testing time.
