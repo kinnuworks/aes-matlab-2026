@@ -159,17 +159,17 @@ classdef LiltTest < matlab.unittest.TestCase
             G = round(0.005*fs);
             tc.verifyEqual(y(G+1:end,:), yr(1:end-G,:), 'AbsTol', 1e-9);
         end
-        function digitalSilenceBetweenTakesStillLevels(tc)
-            % Two takes 12 dB apart with 2 s of digital silence between them: the gain must
-            % still move in the silence, so the second take's first second is levelled.
-            [s, f] = audioread('Counting-16-44p1-mono-15secs.wav');
-            fs = 48000; s = resample(s(:,1), fs, f); s = s(1:4*fs);
-            x = [s*10^(-6/20); zeros(2*fs,1); s*10^(6/20)];
-            D = fs; y = Lilt.reference([x; zeros(D,1)], fs); y = y(D+1:end);
-            a = 6*fs;                                   % second take starts here
-            L1 = voicedLevel(y, 0.5, 3.5, 480, x);
-            L2 = voicedLevel(y(a+1:end), 0, 1.0, 480, x(a+1:end));
-            tc.verifyLessThan(abs(L2 - L1), 3);
+        function steadyBranchNeverFiresOnSpeech(tc)
+            % The jump-on-the-step behaviour is for steady sound (tones). On speech, with
+            % level changes and digital silence between takes, it must never engage, so
+            % speech is levelled only in its pauses.
+            fs = 48000;
+            for f = {'Rainbow-16-8-mono-114secs.wav', 'Counting-16-44p1-mono-15secs.wav', 'SpeechDFT-16-8-mono-5secs.wav'}
+                [s, f0] = audioread(f{1}); s = resample(s(:,1), fs, f0);
+                x = [s; zeros(fs,1); s*0.25; zeros(fs/2,1); s*2];
+                [~, ~, tr] = Lilt.reference(x, fs);
+                tc.verifyEqual(nnz(tr.steady), 0, f{1});
+            end
         end
     end
 end
