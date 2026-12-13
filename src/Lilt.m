@@ -1,11 +1,27 @@
 classdef Lilt < audioPlugin
-%LILT Levels a voice without flattening its rhythm.
-%   A fast compressor evens out a voice by moving its gain at the speed of the
-%   syllables, which irons out the 2-8 Hz rise and fall that gives speech its lilt.
-%   A slow one keeps that rhythm, but it is late every time the level changes, so the
-%   first words after a guest leans in, or after an edit, come out too loud or too quiet.
-%   Lilt listens one second ahead. It works out how loud the next stretch of voice is,
-%   sets its gain in the pause before it, and barely moves while a syllable sounds.
+%LILT A look-ahead voice compressor that keeps the rhythm of speech.
+%   What it is for: spoken voice. Podcast and interview tracks, dialogue, voice-over and
+%   audiobook narration, where takes, guests and edits arrive at different levels. Put it
+%   on the voice track or the dialogue bus. It is not meant for drums, mix bus or live
+%   monitoring.
+%
+%   What it does: it is a two-way compressor around a target level. Target sets the
+%   level, Evenness sets the ratio (50% = 2:1, 75% = 4:1, 100% = all the way), and it
+%   works both ways, turning quiet passages up as well as loud ones down. A fast
+%   compressor evens a voice out by moving its gain at the speed of the syllables, which
+%   irons out the 2-8 Hz rise and fall that gives speech its lilt. A slow one keeps that
+%   rhythm but is late every time the level changes, so the first words after a guest
+%   leans in, or after an edit, come out too loud or too quiet.
+%
+%   What is new: Lilt listens one second ahead. It works out how loud the next stretch
+%   of voice will be, makes its gain change in the pause before it, and barely moves
+%   while a syllable sounds. The attack and release happen in the gaps between phrases,
+%   so the first word is already at the right level and the syllables keep their shape.
+%   Steady sound, such as a test tone, has no rhythm to keep: there the
+%   look-ahead puts the whole gain change exactly on the level step, with no overshoot
+%   and no release tail. On a 1 kHz step test every block comes out at the same level
+%   (Evenness 100, within its +-18 dB range) or at the set ratio, and the gain does not
+%   move before the step.
 %
 %   Evidence: a back-test on public data (LibriSpeech test-clean), not real users.
 %   Held-out speakers 21-40, each read with its takes moved by up to 12 dB: Lilt cut
@@ -14,8 +30,9 @@ classdef Lilt < audioPlugin
 %   well as Lilt, Lilt kept more of the syllable rhythm on all 15, by 1.8 dB on average
 %   (95% interval 0.8 to 3.3 dB). On the other 5, no setting levelled as well.
 %   Rerun it with liltEvaluate('test').
-%   Our own break tests: runtests('LiltTest') (10 tests, including the compiled VST3
-%   against this class at 44.1, 48 and 96 kHz). validateAudioPlugin passes, MEX included.
+%   Our own break tests: runtests('LiltTest'), 13 tests, among them a 1 kHz tone step
+%   test and the compiled VST3 against this class at 44.1, 48 and 96 kHz.
+%   validateAudioPlugin passes, MEX included.
 %
 %   Try it in 30 seconds:
 %       liltDemo                 % hear raw / best compressor / Lilt and see why
@@ -23,8 +40,8 @@ classdef Lilt < audioPlugin
 %       generateAudioPlugin -vst3 Lilt
 %
 %   Controls
-%       Target    loudness of the voice after Lilt, dBFS RMS of voiced audio
-%       Evenness  how much of the gap to Target is corrected (0-100 %)
+%       Target    loudness of the voice after Lilt, dBFS RMS of voiced audio (the threshold)
+%       Evenness  the ratio: share of the gap to Target that is corrected (0-100 %)
 %       Rhythm    how strictly gain changes are kept to pauses (higher = more lilt kept)
 %       Ceiling   peak guard: no output sample goes above this (dBFS)
 %       Listen    Output, or What changed (the audio Lilt removed or added)
@@ -74,6 +91,8 @@ classdef Lilt < audioPlugin
         NoiseMargin = 10;           % power ratio: frames must sit 10 dB above the tracked noise floor
         MinSNR = 100;               % power ratio: voice only once the recent peak is 20 dB over the noise floor
         CatchUp = 3;                % dB of level error per extra multiple of the in-syllable speed
+        SteadyTol = 0.5;            % dB: a 10 ms level that stays this close counts as steady (tones, held notes)
+        SteadySpan = 0.2;           % s of steady sound ahead before the gain jumps to it
     end
 
     properties (Access = private)
@@ -83,6 +102,7 @@ classdef Lilt < audioPlugin
         bMin; bi = 1; cur = Inf; bc = 0; nIn = 0;
         zBuf; dBuf; gw = 1; pk = 1;
         aE; aS; aFa; aFr; aG; aPk; pkDecay;
+        rBuf; lBuf; refL = -200; chg = 0; runN = 0; settled = false;
     end
 
     methods
@@ -93,6 +113,8 @@ classdef Lilt < audioPlugin
             plugin.zBuf = zeros(Lilt.MaxGuard,2);
             plugin.dBuf = zeros(Lilt.MaxGuard,2);
             plugin.bMin = Inf(8,1);
+            plugin.rBuf = Inf(Lilt.MaxLookahead,1);
+            plugin.lBuf = zeros(Lilt.MaxLookahead,1);
             setTimeConstants(plugin, 44100);
         end
 
@@ -107,6 +129,7 @@ classdef Lilt < audioPlugin
             ceilLin = 10^(plugin.Ceiling/20);
             D = plugin.D; G = plugin.G;
             blk = round(0.25*getSampleRate(plugin)); skip = round(0.03*getSampleRate(plugin));
+            S = round(Lilt.SteadySpan*getSampleRate(plugin)); settleN = round(0.02*getSampleRate(plugin)); slack = round(0.002*getSampleRate(plugin));
             for n = 1:N
                 x1 = double(in(n,1)); x2 = double(in(n,min(2,size(in,2))));
                 xmn = 0.5*(x1 + x2); v = xmn*xmn;
@@ -122,10 +145,24 @@ classdef Lilt < audioPlugin
                 end
                 nf = min(min(plugin.bMin), plugin.cur); if isinf(nf), nf = 0; end
                 act = plugin.e10 > Lilt.Gate && plugin.e10 > Lilt.RelGate*plugin.pkE && plugin.e10 > Lilt.NoiseMargin*nf && plugin.pkE > Lilt.MinSNR*nf;
+                % steady sound (a test tone, a held note): when did the current steady stretch start?
+                lvl = 10*log10(max(plugin.e10, 1e-20));
+                if abs(lvl - plugin.refL) > Lilt.SteadyTol
+                    if plugin.settled, plugin.chg = plugin.nIn; plugin.settled = false; end
+                    plugin.refL = lvl; plugin.runN = 0;
+                else
+                    plugin.runN = plugin.runN + 1;
+                    if plugin.runN >= settleN, plugin.settled = true; end
+                end
+                if plugin.settled, rNew = plugin.chg; else, rNew = Inf; end
                 w = plugin.w;
                 if plugin.aBuf(w), plugin.sumE = plugin.sumE - plugin.eBuf(w); plugin.cnt = plugin.cnt - 1; end
                 xo1 = plugin.xBuf(w,1); xo2 = plugin.xBuf(w,2); voicedOut = plugin.aBuf(w);   % the delayed sample: output now
+                rOut = plugin.rBuf(w); outIdx = plugin.nIn - D;
+                kA = w + S; if kA > D, kA = kA - D; end
+                rAhead = plugin.rBuf(kA); lAhead = plugin.lBuf(kA);
                 plugin.eBuf(w) = v; plugin.aBuf(w) = act; plugin.xBuf(w,1) = x1; plugin.xBuf(w,2) = x2;
+                plugin.rBuf(w) = rNew; plugin.lBuf(w) = plugin.e10;
                 if act, plugin.sumE = plugin.sumE + v; plugin.cnt = plugin.cnt + 1; end
                 w = w + 1; if w > D, w = 1; end
                 plugin.w = w;
@@ -148,6 +185,14 @@ classdef Lilt < audioPlugin
                 plugin.heard = plugin.heard || voicedOut;
                 if plugin.quiet >= minPause || ~plugin.heard, step = fast;
                 else, step = slow*max(1, abs(gt - plugin.g)/Lilt.CatchUp); end
+                if rAhead <= outIdx + slack && lAhead > Lilt.Gate
+                    % a steady stretch starts here and lasts: no rhythm to keep, so jump to it now
+                    gt = max(-Lilt.Range, min(Lilt.Range, ev*(plugin.Target - 10*log10(lAhead))));
+                    if ~plugin.started, plugin.g = gt; plugin.gs = gt; plugin.started = true; end
+                    step = Inf; plugin.heard = true;     % only the 5 ms de-click smoothing remains
+                elseif rOut <= outIdx - S
+                    step = 0;                        % inside a steady stretch, a change ahead: hold until it arrives
+                end
                 plugin.g = plugin.g + max(-step, min(step, gt - plugin.g));
                 plugin.gs = plugin.aG*plugin.gs + (1-plugin.aG)*plugin.g;
                 gl = 10^(plugin.gs/20);
@@ -185,6 +230,7 @@ classdef Lilt < audioPlugin
             plugin.e10 = 0; plugin.pS = 1e-4; plugin.ef = 0; plugin.g = 0; plugin.gs = 0;
             plugin.quiet = 0; plugin.pk = 1; plugin.started = false; plugin.heard = false; plugin.pkE = 0;
             plugin.bMin(:) = Inf; plugin.bi = 1; plugin.cur = Inf; plugin.bc = 0; plugin.nIn = 0;
+            plugin.rBuf(:) = Inf; plugin.lBuf(:) = 0; plugin.refL = -200; plugin.chg = 0; plugin.runN = 0; plugin.settled = false;
             setLatencyInSamples(plugin, plugin.D + plugin.G);
         end
     end
@@ -226,6 +272,8 @@ classdef Lilt < audioPlugin
             p.NoiseMargin = 10;    % dB: frames must sit this far above the noise floor (lowest 10 ms energy in the last 2 s)
             p.CatchUp = 3;         % dB: inside a syllable, gain speed is SlowRate x (level error / CatchUp), at least SlowRate
             p.Range = 18;          % dB maximum boost or cut
+            p.SteadyTol = 0.5;     % dB: steady sound (tones, held notes) is levelled in jumps at its changes
+            p.SteadySpan = 0.2;    % s of steady sound ahead needed for a jump
             p.MinSNR = 20;         % dB: nothing counts as voice until the loudest recent sound is this far over the noise floor
         end
 
@@ -278,6 +326,8 @@ classdef Lilt < audioPlugin
             fast = p.FastRate/fs; slow = p.SlowRate/fs; vd = 10^(-p.ValleyDepth/20); gate = 10^(p.Gate/10);
             eBuf = zeros(D,1); aBuf = false(D,1); xBuf = zeros(D,1); w = 1;
             sumE = 0; cnt = 0; e10 = 0; pk = 0; pkDecay = 10^(-p.PeakFall/10/fs); rel = 10^(-p.RelGate/10); nm = 10^(p.NoiseMargin/10); snr = 10^(p.MinSNR/10); B = round(0.25*fs); bMin = inf(8,1); bi = 1; cur = inf; bc = 0; skip = round(0.03*fs); pS = 1e-4; ef = 0; g = 0; gs = 0; quiet = 0; started = false; heard = false; minPause = round(p.MinPause*fs);
+            S = round(p.SteadySpan*fs); settleN = round(0.02*fs); slack = round(0.002*fs);
+            rBuf = inf(D,1); lBuf = zeros(D,1); refL = -200; chg = 0; runN = 0; settled = false;
             gDb = zeros(N,1); keep = nargout > 2;
             if keep, tr.target = zeros(N,1); tr.pause = false(N,1); end
             for n = 1:N
@@ -286,10 +336,21 @@ classdef Lilt < audioPlugin
                 bc = bc + 1; if bc == B, bMin(bi) = cur; bi = mod(bi, 8) + 1; cur = inf; bc = 0; end
                 nf = min(min(bMin), cur); if isinf(nf), nf = 0; end
                 act = e10 > gate && e10 > rel*pk && e10 > nm*nf && pk > snr*nf;
+                lvl = 10*log10(max(e10, 1e-20));             % steady stretches (tones, held notes)
+                if abs(lvl - refL) > p.SteadyTol
+                    if settled, chg = n; settled = false; end
+                    refL = lvl; runN = 0;
+                else
+                    runN = runN + 1; if runN >= settleN, settled = true; end
+                end
+                if settled, rNew = chg; else, rNew = inf; end
                 % slide the lookahead window: drop the oldest sample, add the newest
                 if aBuf(w), sumE = sumE - eBuf(w); cnt = cnt - 1; end
                 xo = xBuf(w); voicedOut = aBuf(w);            % the sample leaving the window = output now
-                eBuf(w) = v; aBuf(w) = act; xBuf(w) = xm(n);
+                rOut = rBuf(w); outIdx = n - D;
+                kA = w + S; if kA > D, kA = kA - D; end
+                rAhead = rBuf(kA); lAhead = lBuf(kA);
+                eBuf(w) = v; aBuf(w) = act; xBuf(w) = xm(n); rBuf(w) = rNew; lBuf(w) = e10;
                 if act, sumE = sumE + v; cnt = cnt + 1; end
                 w = w + 1; if w > D, w = 1; end
                 if cnt > 0.05*D
@@ -304,6 +365,13 @@ classdef Lilt < audioPlugin
                 if ~voicedOut || ef < vd*sqrt(pS), quiet = quiet + 1; else, quiet = 0; end
                 heard = heard || voicedOut;               % until the first word plays, the gain is free
                 if quiet >= minPause || ~heard, step = fast; else, step = slow*max(1, abs(gt - g)/p.CatchUp); end
+                if rAhead <= outIdx + slack && lAhead > gate  % steady stretch starts here: jump to it
+                    gt = max(-p.Range, min(p.Range, p.Evenness*(p.Target - 10*log10(lAhead))));
+                    if ~started, g = gt; gs = gt; started = true; end
+                    step = inf; heard = true;
+                elseif rOut <= outIdx - S                     % steady now, change ahead: hold
+                    step = 0;
+                end
                 g = g + max(-step, min(step, gt - g));
                 if keep, tr.target(n) = gt; tr.pause(n) = quiet >= minPause || ~heard; end
                 gs = aG*gs + (1-aG)*g;
