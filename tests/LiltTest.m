@@ -159,6 +159,18 @@ classdef LiltTest < matlab.unittest.TestCase
             G = round(0.005*fs);
             tc.verifyEqual(y(G+1:end,:), yr(1:end-G,:), 'AbsTol', 1e-9);
         end
+        function digitalSilenceBetweenTakesStillLevels(tc)
+            % Two takes 12 dB apart with 2 s of digital silence between them: the gain must
+            % still move in the silence, so the second take's first second is levelled.
+            [s, f] = audioread('Counting-16-44p1-mono-15secs.wav');
+            fs = 48000; s = resample(s(:,1), fs, f); s = s(1:4*fs);
+            x = [s*10^(-6/20); zeros(2*fs,1); s*10^(6/20)];
+            D = fs; y = Lilt.reference([x; zeros(D,1)], fs); y = y(D+1:end);
+            a = 6*fs;                                   % second take starts here
+            L1 = voicedLevel(y, 0.5, 3.5, 480, x);
+            L2 = voicedLevel(y(a+1:end), 0, 1.0, 480, x(a+1:end));
+            tc.verifyLessThan(abs(L2 - L1), 3);
+        end
     end
 end
 function L = voicedLevel(y, t0, t1, F, ref)
