@@ -14,9 +14,18 @@ function out = liltDemo(varargin)
 %   liltDemo('noplay') draws without playing. liltDemo('noplay','demo.png') also saves
 %   the figure. out = liltDemo(...) returns the three signals and their measurements.
 %
+%   liltDemo('steps') runs the plugin on a 1 kHz step test (tone blocks at -40, -10,
+%   -40, -20 and -40 dBFS, 2 s each, back to back) at Evenness 100 and 50 (2:1), prints
+%   each block's output level and how long the output took to settle within 1 dB of it,
+%   and plots input, output and gain. liltDemo('steps','steps.png') saves the figure.
+%
 %   The speech is the Rainbow Passage recording that ships with MATLAB.
 %
 %   See also Lilt, liltEvaluate.
+if any(strcmp(varargin, 'steps'))
+    png = varargin(endsWith(varargin, '.png'));
+    out = stepDemo(png); return
+end
 play = ~any(strcmp(varargin, 'noplay'));
 png = varargin(endsWith(varargin, '.png'));
 own = varargin(~endsWith(varargin, '.png') & ~strcmp(varargin, 'noplay'));
@@ -164,4 +173,45 @@ h = round(fs/100);
 e = sqrt(movmean(y(:,1).^2, h)); e = e(1:h:end); e = e/mean(e);
 [P, F] = pwelch(e - mean(e), hann(400), 200, 2048, 100);
 P = 10*log10(P);
+end
+
+function o = stepDemo(png)
+% The 1 kHz step test, run through the plugin object itself (not the reference).
+fs = 48000; lv = [-40 -10 -40 -20 -40]; B = 2*fs; t = (0:B-1)'/fs;
+x = zeros(B*numel(lv), 1);
+for k = 1:numel(lv), x((k-1)*B + (1:B)) = 10^(lv(k)/20)*sin(2*pi*1000*t); end
+lat = fs + round(0.005*fs); h = round(0.005*fs);
+env = @(v) 20*log10(sqrt(2)*sqrt(movmean(v.^2, h)) + 1e-9);
+o.fs = fs; o.in = x; tt = (0:numel(x)-1)'/fs;
+fprintf('1 kHz step test (input blocks %s dBFS peak, 2 s each)\n', mat2str(lv));
+fprintf('%-14s%s\n', '', sprintf('  block %d  ', 1:numel(lv)));
+cols = {[0 0.45 0.74], [0.85 0.33 0.1]}; ev = [100 50];
+f = figure('Color', 'w', 'Position', [100 100 1000 620]); theme(f, 'light');
+ax1 = subplot(2,1,1); hold(ax1, 'on'); grid(ax1, 'on');
+plot(ax1, tt, env(x), 'Color', [0.5 0.5 0.5], 'LineWidth', 1.2, 'DisplayName', 'Input');
+ax2 = subplot(2,1,2); hold(ax2, 'on'); grid(ax2, 'on');
+for i = 1:2
+    p = Lilt; setSampleRate(p, fs); p.Evenness = ev(i); reset(p);
+    xx = [x; zeros(lat,1)]; y = zeros(numel(xx), 2);
+    for a = 1:256:numel(xx), b = min(numel(xx), a+255); y(a:b,:) = process(p, [xx(a:b) xx(a:b)]); end
+    y = y(lat+1:end, 1);
+    e = env(y); lvl = zeros(1, numel(lv)); st = zeros(1, numel(lv));
+    for k = 1:numel(lv)
+        a = (k-1)*B; lvl(k) = median(e(a + round(0.5*fs):a + round(1.9*fs)));
+        bad = find(abs(e(a+1:a+round(fs)) - lvl(k)) > 1, 1, 'last');
+        if isempty(bad), bad = 0; end
+        st(k) = 1000*bad/fs;
+    end
+    fprintf('%-14s%s\n', sprintf('Evenness %d', ev(i)), sprintf('%7.1f dB  ', lvl));
+    fprintf('%-14s%s\n', '  settles in', sprintf('%7.0f ms  ', st));
+    plot(ax1, tt, e, 'Color', cols{i}, 'LineWidth', 1.4, 'DisplayName', sprintf('Lilt, Evenness %d', ev(i)));
+    plot(ax2, tt, e - env(x), 'Color', cols{i}, 'LineWidth', 1.4, 'DisplayName', sprintf('Evenness %d', ev(i)));
+    o.(sprintf('out%d', ev(i))) = y; o.(sprintf('levels%d', ev(i))) = lvl; o.(sprintf('settleMs%d', ev(i))) = st;
+end
+ylabel(ax1, 'dBFS peak'); ylim(ax1, [-50 0]); legend(ax1, 'Location', 'southeast');
+title(ax1, '1 kHz tone steps: each gain change lands on its step (cuts start 5 ms early), no drift, no overshoot');
+xlabel(ax2, 'Time (s)'); ylabel(ax2, 'Gain (dB)'); legend(ax2, 'Location', 'southeast');
+title(ax2, 'Gain: Evenness 100 holds every block at the target, Evenness 50 is 2:1');
+for axx = [ax1 ax2], xline(axx, (1:numel(lv)-1)*2, ':', 'Color', [0.6 0.6 0.6], 'HandleVisibility', 'off'); end
+if ~isempty(png), exportgraphics(f, png{1}, 'Resolution', 150); end
 end

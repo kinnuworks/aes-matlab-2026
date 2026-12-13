@@ -20,8 +20,9 @@ classdef Lilt < audioPlugin
 %   Steady sound, such as a test tone, has no rhythm to keep: there the
 %   look-ahead puts the whole gain change exactly on the level step, with no overshoot
 %   and no release tail. On a 1 kHz step test every block comes out at the same level
-%   (Evenness 100, within its +-18 dB range) or at the set ratio, and the gain does not
-%   move before the step.
+%   (Evenness 100, within its +-18 dB range) or at the set ratio, each block settles
+%   within 4 ms, and nothing moves before a step except a cut, which starts 5 ms early.
+%   See it with liltDemo('steps').
 %
 %   Evidence: a back-test on public data (LibriSpeech test-clean), not real users.
 %   Held-out speakers 21-40, each read with its takes moved by up to 12 dB: Lilt cut
@@ -36,6 +37,7 @@ classdef Lilt < audioPlugin
 %
 %   Try it in 30 seconds:
 %       liltDemo                 % hear raw / best compressor / Lilt and see why
+%       liltDemo('steps')        % the 1 kHz step test: attack, release, ratio
 %       audioTestBench(Lilt)     % play your own files through it
 %       generateAudioPlugin -vst3 Lilt
 %
@@ -101,7 +103,7 @@ classdef Lilt < audioPlugin
         e10 = 0; pS = 1e-4; ef = 0; g = 0; gs = 0; quiet = 0; started = false; heard = false; pkE = 0;
         bMin; bi = 1; cur = Inf; bc = 0; nIn = 0;
         zBuf; dBuf; gw = 1; pk = 1;
-        aE; aS; aFa; aFr; aG; aPk; pkDecay;
+        aE; aS; aFa; aFr; aG; aGs; aPk; pkDecay;
         rBuf; lBuf; refL = -200; chg = 0; runN = 0; settled = false;
     end
 
@@ -129,7 +131,7 @@ classdef Lilt < audioPlugin
             ceilLin = 10^(plugin.Ceiling/20);
             D = plugin.D; G = plugin.G;
             blk = round(0.25*getSampleRate(plugin)); skip = round(0.03*getSampleRate(plugin));
-            S = round(Lilt.SteadySpan*getSampleRate(plugin)); settleN = round(0.02*getSampleRate(plugin)); slack = round(0.002*getSampleRate(plugin));
+            S = round(Lilt.SteadySpan*getSampleRate(plugin)); settleN = round(0.02*getSampleRate(plugin)); slack = round(0.002*getSampleRate(plugin)); lead = round(0.005*getSampleRate(plugin));
             for n = 1:N
                 x1 = double(in(n,1)); x2 = double(in(n,min(2,size(in,2))));
                 xmn = 0.5*(x1 + x2); v = xmn*xmn;
@@ -185,16 +187,23 @@ classdef Lilt < audioPlugin
                 plugin.heard = plugin.heard || voicedOut;
                 if plugin.quiet >= minPause || ~plugin.heard, step = fast;
                 else, step = slow*max(1, abs(gt - plugin.g)/Lilt.CatchUp); end
-                if rAhead <= outIdx + slack && lAhead > Lilt.Gate
-                    % a steady stretch starts here and lasts: no rhythm to keep, so jump to it now
-                    gt = max(-Lilt.Range, min(Lilt.Range, ev*(plugin.Target - 10*log10(lAhead))));
-                    if ~plugin.started, plugin.g = gt; plugin.gs = gt; plugin.started = true; end
-                    step = Inf; plugin.heard = true;     % only the 5 ms de-click smoothing remains
+                aGn = plugin.aG;
+                if rAhead <= outIdx + lead && lAhead > Lilt.Gate
+                    % a steady stretch starts within 5 ms and lasts: no rhythm to keep, so the
+                    % gain jumps. Cuts start 5 ms early (look-ahead attack), boosts wait for the step.
+                    gS = max(-Lilt.Range, min(Lilt.Range, ev*(plugin.Target - 10*log10(lAhead))));
+                    if ~plugin.started, plugin.g = gS; plugin.gs = gS; plugin.started = true; end
+                    if gS < plugin.g - 2*Lilt.SteadyTol || (gS > plugin.g + 2*Lilt.SteadyTol && rAhead <= outIdx + slack)
+                        gt = gS; step = Inf;
+                    else
+                        step = 0;
+                    end
+                    plugin.heard = true; aGn = plugin.aGs;
                 elseif rOut <= outIdx - S
-                    step = 0;                        % inside a steady stretch, a change ahead: hold until it arrives
+                    step = 0; aGn = plugin.aGs;       % inside a steady stretch, a change ahead: hold until it arrives
                 end
                 plugin.g = plugin.g + max(-step, min(step, gt - plugin.g));
-                plugin.gs = plugin.aG*plugin.gs + (1-plugin.aG)*plugin.g;
+                plugin.gs = aGn*plugin.gs + (1-aGn)*plugin.g;
                 gl = 10^(plugin.gs/20);
                 z1 = xo1*gl; z2 = xo2*gl;
                 % peak guard: G-sample lookahead, gain ramps down before an over arrives
@@ -323,10 +332,11 @@ classdef Lilt < audioPlugin
             aS = exp(-1/(0.3*fs));                            % slow envelope at the output position
             aFa = exp(-1/(0.003*fs)); aFr = exp(-1/(0.030*fs));
             aG = exp(-1/(0.005*fs));                          % de-click smoothing of the gain
+            aGs = exp(-1/(0.001*fs));                         % ... on steady-sound steps
             fast = p.FastRate/fs; slow = p.SlowRate/fs; vd = 10^(-p.ValleyDepth/20); gate = 10^(p.Gate/10);
             eBuf = zeros(D,1); aBuf = false(D,1); xBuf = zeros(D,1); w = 1;
             sumE = 0; cnt = 0; e10 = 0; pk = 0; pkDecay = 10^(-p.PeakFall/10/fs); rel = 10^(-p.RelGate/10); nm = 10^(p.NoiseMargin/10); snr = 10^(p.MinSNR/10); B = round(0.25*fs); bMin = inf(8,1); bi = 1; cur = inf; bc = 0; skip = round(0.03*fs); pS = 1e-4; ef = 0; g = 0; gs = 0; quiet = 0; started = false; heard = false; minPause = round(p.MinPause*fs);
-            S = round(p.SteadySpan*fs); settleN = round(0.02*fs); slack = round(0.002*fs);
+            S = round(p.SteadySpan*fs); settleN = round(0.02*fs); slack = round(0.002*fs); lead = round(0.005*fs);
             rBuf = inf(D,1); lBuf = zeros(D,1); refL = -200; chg = 0; runN = 0; settled = false;
             gDb = zeros(N,1); keep = nargout > 2;
             if keep, tr.target = zeros(N,1); tr.pause = false(N,1); end
@@ -365,16 +375,22 @@ classdef Lilt < audioPlugin
                 if ~voicedOut || ef < vd*sqrt(pS), quiet = quiet + 1; else, quiet = 0; end
                 heard = heard || voicedOut;               % until the first word plays, the gain is free
                 if quiet >= minPause || ~heard, step = fast; else, step = slow*max(1, abs(gt - g)/p.CatchUp); end
-                if rAhead <= outIdx + slack && lAhead > gate  % steady stretch starts here: jump to it
-                    gt = max(-p.Range, min(p.Range, p.Evenness*(p.Target - 10*log10(lAhead))));
-                    if ~started, g = gt; gs = gt; started = true; end
-                    step = inf; heard = true;
+                aGn = aG;
+                if rAhead <= outIdx + lead && lAhead > gate   % steady stretch ahead: jump to it
+                    gS = max(-p.Range, min(p.Range, p.Evenness*(p.Target - 10*log10(lAhead))));
+                    if ~started, g = gS; gs = gS; started = true; end
+                    if gS < g - 2*p.SteadyTol || (gS > g + 2*p.SteadyTol && rAhead <= outIdx + slack)
+                        gt = gS; step = inf;
+                    else
+                        step = 0;
+                    end
+                    heard = true; aGn = aGs;
                 elseif rOut <= outIdx - S                     % steady now, change ahead: hold
-                    step = 0;
+                    step = 0; aGn = aGs;
                 end
                 g = g + max(-step, min(step, gt - g));
                 if keep, tr.target(n) = gt; tr.pause(n) = quiet >= minPause || ~heard; end
-                gs = aG*gs + (1-aG)*g;
+                gs = aGn*gs + (1-aGn)*g;
                 gDb(n) = gs;
             end
             xd = [zeros(D,size(x,2)); x(1:N-D,:)];
@@ -389,6 +405,7 @@ classdef Lilt < audioPlugin
             plugin.aFa = exp(-1/(0.003*fs));
             plugin.aFr = exp(-1/(0.030*fs));
             plugin.aG  = exp(-1/(0.005*fs));
+            plugin.aGs = exp(-1/(0.001*fs));    % gain smoothing on steady-sound steps
             plugin.aPk = exp(-1/(0.050*fs));
             plugin.pkDecay = 10^(-1/fs);        % loudest-voice reference falls 10 dB/s
         end
